@@ -1,0 +1,332 @@
+// AuraPlayer native render path (called from the audio callback). Oboe-free, host-testable.
+#pragma once
+#include "aura_core.h"
+#include "aura_dsp.h"
+#include <mutex>
+
+namespace aura {
+
+class Core {
+public:
+    static constexpr size_t VIZ = 65536;
+
+    // Not real-time safe: call before the stream starts.
+    void configure(int rate, int ch, int fmt, int ringMs) {
+        rate_ = rate;
+        ch_ = ch;
+        fmt_ = fmt;
+        fb_ = (size_t)bytesPerSample(fmt) * (size_t)ch;
+        size_t frames = (size_t)((int64_t)rate * (ringMs < 40 ? 40 : ringMs) / 1000);
+        ring_.init(frames, fb_);
+        // start playing once ~30 ms are queued; after an underrun wait for ~80 ms so the decoder can get ahead again
+        prime_ = std::min<size_t>(ring_.capacityFrames() / 2, std::max<size_t>(256, (size_t)rate / 33));
+        reprime_ = std::min<size_t>(ring_.capacityFrames() / 2, std::max<size_t>(512, (size_t)rate * 4 / 50));
+        fadeFrames_ = std::max(16, rate / 125);                       // ~8 ms
+        gainK_ = 1.0f - std::exp(-1.0f / (0.005f * (float)rate));     // ~5 ms smoothing
+        viz_.assign(VIZ, 0.0f);
+        vizWr_.store(0);
+        flushTarget_.store(0);
+        flushGen_.store(0);
+        seenFlush_ = 0;
+        primed_ = false;
+        curPrime_ = prime_;
+        eof_.store(false);
+        running_.store(false);
+        pauseReq_.store(false);
+        silent_.store(false);
+        underflows_.store(0);
+        gain_ = target_.load();
+        fadeG_ = 0.0f;
+        fadeMode_ = 3;  // fade in on first audio
+        peq_.resetState();
+        // 9.5 blocks
+        stereo_.prepare(rate);
+        tpl_.prepare(rate, std::min(ch, 2), -1.0, 120.0);
+        tplWasOn_ = false;
+        nGain_ = 1.0f;
+        cbCount_.store(0); ringMin_.store(UINT32_MAX); ringMax_.store(0); totBlocks_.store(0); alteredBlocks_.store(0);
+        lastBlockAltered_.store(false);
+        {   // an impulse response that was loaded for another rate is rebuilt for this one
+            std::lock_guard<std::mutex> g(irMu_);
+            if (irSrc_.rate > 0 && irStreamRate_ != rate) convInfo_ = conv_.load(irSrc_, rate, irNormalize_, irGainDb_);
+            irStreamRate_ = irSrc_.rate > 0 ? rate : 0;
+        }
+    }
+
+    // ---- 9.5 controls (any non-audio thread) ----
+    // Bit-perfect bypass: every sample-altering stage (convolution, EQ, stereo DSP, normalisation, limiter, volume) is skipped.
+    // Only the short fade at start / pause (anti-click) can still touch samples; it is counted in alteredBlocks().
+    void setBitPerfect(bool b) { bitPerfect_.store(b); }
+    bool bitPerfect() const { return bitPerfect_.load(); }
+    void setNormGainDb(float db) { normTarget_.store(std::pow(10.0f, db / 20.0f)); normDb_.store(db); }
+    float normGainDb() const { return normDb_.load(); }
+    void setLimiter(bool on, float ceilingDb, float releaseMs) {
+        tpl_.setCeilingDb(ceilingDb); tpl_.setReleaseMs(releaseMs); tplOn_.store(on);
+    }
+    bool limiterOn() const { return tplOn_.load(); }
+    float takeLimiterMinGain() { return tpl_.takeMinGain(); }
+    StereoDsp& stereo() { return stereo_; }
+    Convolver& conv() { return conv_; }
+    void setVizInt(bool on) { vizInt_.store(on); }
+    // Parses a WAV impulse response and installs it (rebuilt automatically if the stream rate changes).
+    Convolver::Info loadIr(const uint8_t* wav, size_t n, bool normalize, float gainDb) {
+        IrData ir = parseWavIr(wav, n);
+        std::lock_guard<std::mutex> g(irMu_);
+        Convolver::Info info = conv_.load(ir, rate_, normalize, gainDb);
+        if (info.ok) { irSrc_ = std::move(ir); irNormalize_ = normalize; irGainDb_ = gainDb; irStreamRate_ = rate_; }
+        convInfo_ = info;
+        return info;
+    }
+    void clearIr() { std::lock_guard<std::mutex> g(irMu_); conv_.clear(); irSrc_ = IrData(); irStreamRate_ = 0; convInfo_ = Convolver::Info(); }
+    Convolver::Info convInfo() { std::lock_guard<std::mutex> g(irMu_); return convInfo_; }
+    // Spectrum of the real playback tap (UI thread only). Returns false until enough audio has been played.
+    void configureSpectrum(int fftSize, int bands) { specFft_ = fftSize; specBands_ = bands; specRate_ = 0; }
+    bool spectrum(float dtSec, float* bars, float* peaks) {
+        if (specRate_ != rate_ || spec_.fftSize() == 0) {
+            spec_.configure(rate_, specFft_, specBands_);
+            specRate_ = rate_;
+            specBuf_.assign((size_t)spec_.fftSize(), 0.f);
+        }
+        if (!copyViz(specBuf_.data(), spec_.fftSize())) return false;
+        return spec_.update(specBuf_.data(), dtSec, bars, peaks);
+    }
+    Spectrum& spectrumEngine() { return spec_; }
+    // ---- 9.5 statistics (cheap atomics; read from any thread) ----
+    uint32_t callbacks() const { return cbCount_.load(); }
+    uint32_t ringMinFrames() const { uint32_t v = ringMin_.load(); return v == UINT32_MAX ? 0 : v; }
+    uint32_t ringMaxFrames() const { return ringMax_.load(); }
+    uint32_t totalBlocks() const { return totBlocks_.load(); }
+    uint32_t alteredBlocks() const { return alteredBlocks_.load(); }
+    bool lastBlockAltered() const { return lastBlockAltered_.load(); }
+    void resetStats() { ringMin_.store(UINT32_MAX); ringMax_.store(0); }
+    int dspLatencyFrames() const {  // fixed delay added by the active native stages
+        if (bitPerfect_.load()) return 0;
+        return (conv_.active() ? conv_.latency() : 0) + (tplOn_.load() ? tpl_.latency() : 0);
+    }
+
+    // ---- producer side (decode thread) ----
+    size_t writeFrames(const uint8_t* src, size_t frames) { return ring_.write(src, frames); }
+    size_t frameBytes() const { return fb_; }
+    size_t ringFrames() const { return ring_.capacityFrames(); }
+    size_t buffered() const {
+        uint64_t w = ring_.wrPos();
+        uint64_t r = ring_.rdPos();
+        uint64_t t = flushTarget_.load(std::memory_order_acquire);
+        if (r < t) r = std::min(t, w);
+        return (size_t)(w - r);
+    }
+    uint64_t written() const { return ring_.wrPos(); }
+    uint64_t played() const {
+        uint64_t r = ring_.rdPos();
+        uint64_t t = flushTarget_.load(std::memory_order_acquire);
+        return std::max(r, std::min(t, ring_.wrPos()));
+    }
+    void flush() {
+        flushTarget_.store(ring_.wrPos(), std::memory_order_release);
+        flushGen_.fetch_add(1, std::memory_order_release);
+    }
+    void setEof(bool e) { eof_.store(e); }
+    void setVolume(float v) { target_.store(v < 0.0f ? 0.0f : v); }
+    void setRunning(bool r, bool fadeIn) {
+        if (r) {
+            pauseReq_.store(false);
+            silent_.store(false);
+            if (fadeIn) fadeReq_.store(true);
+        }
+        running_.store(r);
+    }
+    void requestPauseFade() {
+        if (fmt_ == F32) pauseReq_.store(true);
+    }
+    bool silent() const { return silent_.load(); }
+    uint32_t underflows() const { return underflows_.load(); }
+    Peq& peq() { return peq_; }
+    bool isFloat() const { return fmt_ == F32; }
+    int rate() const { return rate_; }
+    int channels() const { return ch_; }
+    int fmt() const { return fmt_; }
+    void setVizDelay(int frames) { vizDelay_.store(frames < 0 ? 0 : frames); }
+
+    // Latest `len` mono samples of what was delivered (post EQ / limiter, pre volume). False if not enough yet.
+    bool copyViz(float* dst, int len) const {
+        if (len <= 0 || (size_t)len > VIZ / 2) return false;
+        uint64_t w = vizWr_.load(std::memory_order_acquire);
+        uint64_t d = (uint64_t)vizDelay_.load();
+        if (w < (uint64_t)len + d) return false;
+        uint64_t end = w - d;
+        for (int i = 0; i < len; i++) dst[i] = viz_[(size_t)((end - (uint64_t)len + (uint64_t)i) & (VIZ - 1))];
+        return true;
+    }
+
+    // ---- consumer side (audio callback). Writes exactly `frames` frames in the stream format. ----
+    // Returns the number of frames that came from the ring (the rest is silence).
+    int render(void* out, int frames) {
+        uint8_t* o = (uint8_t*)out;
+        // flush requested by the producer / UI?
+        uint32_t fg = flushGen_.load(std::memory_order_acquire);
+        if (fg != seenFlush_) {
+            seenFlush_ = fg;
+            ring_.skipTo(flushTarget_.load(std::memory_order_acquire));
+            peq_.resetState();
+            primed_ = false;
+            curPrime_ = prime_;
+        }
+        peq_.refresh();
+        conv_.refresh();
+        stereo_.refresh();
+        if (!running_.load(std::memory_order_acquire)) {
+            std::memset(o, 0, (size_t)frames * fb_);
+            return 0;
+        }
+        const bool eof = eof_.load(std::memory_order_acquire);
+        size_t avail = ring_.availRead();
+        cbCount_.fetch_add(1, std::memory_order_relaxed);
+        {
+            uint32_t a32 = (uint32_t)avail;
+            if (a32 < ringMin_.load(std::memory_order_relaxed)) ringMin_.store(a32, std::memory_order_relaxed);
+            if (a32 > ringMax_.load(std::memory_order_relaxed)) ringMax_.store(a32, std::memory_order_relaxed);
+        }
+        if (!primed_) {
+            if (avail >= curPrime_ || (eof && avail > 0)) {
+                primed_ = true;
+            } else {
+                std::memset(o, 0, (size_t)frames * fb_);
+                return 0;
+            }
+        }
+        // float path: paused-by-request (fade finished) -> silence, ring kept for resume
+        if (fmt_ == F32 && pauseReq_.load(std::memory_order_acquire) && fadeMode_ == 0 && fadeG_ <= 0.0f) {
+            std::memset(o, 0, (size_t)frames * fb_);
+            silent_.store(true);
+            return 0;
+        }
+        size_t n = std::min<size_t>(avail, (size_t)frames);
+        size_t got = n ? ring_.read(o, n) : 0;
+        if (got < (size_t)frames) {
+            std::memset(o + got * fb_, 0, ((size_t)frames - got) * fb_);
+            if (!eof_.load()) {
+                underflows_.fetch_add(1);
+                primed_ = false;
+                curPrime_ = reprime_;
+            }
+        }
+        if (fmt_ == F32 && got > 0) postFloat((float*)o, (int)got);
+        else if (got > 0) {  // integer / raw streams are never modified; they only feed the analyser tap
+            totBlocks_.fetch_add(1, std::memory_order_relaxed);
+            lastBlockAltered_.store(false, std::memory_order_relaxed);
+            if (vizInt_.load(std::memory_order_relaxed)) tapInt(o, (int)got);
+        }
+        return (int)got;
+    }
+
+    // Test helper: number of ring frames needed before playback starts.
+    size_t primeFrames() const { return prime_; }
+
+private:
+    void tapInt(const uint8_t* o, int n) {
+        uint64_t w = vizWr_.load(std::memory_order_relaxed);
+        for (int i = 0; i < n; i++) {
+            float s = 0.0f;
+            for (int c = 0; c < ch_; c++) {
+                const uint8_t* p = o + ((size_t)i * ch_ + c) * (size_t)bytesPerSample(fmt_);
+                if (fmt_ == I16) s += (float)(int16_t)(p[0] | (p[1] << 8)) * (1.0f / 32768.0f);
+                else if (fmt_ == I24) { int32_t x = (int32_t)(((uint32_t)p[0] << 8) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 24)); s += (float)(x >> 8) * (1.0f / 8388608.0f); }
+                else { int32_t x; std::memcpy(&x, p, 4); s += (float)x * (1.0f / 2147483648.0f); }
+            }
+            viz_[(size_t)((w + (uint64_t)i) & (VIZ - 1))] = s / (float)ch_;
+        }
+        vizWr_.store(w + (uint64_t)n, std::memory_order_release);
+    }
+
+    void postFloat(float* d, int n) {
+        const bool bp = bitPerfect_.load(std::memory_order_relaxed);
+        bool altered = false;
+        if (!bp) {
+            if (ch_ == 2 && conv_.active()) { conv_.process(d, n); altered = true; }
+            if (peq_.active()) altered = true;
+            peq_.process(d, n, ch_);
+            if (ch_ == 2 && stereo_.active()) { stereo_.process(d, n); altered = true; }
+            const float nt = normTarget_.load(std::memory_order_relaxed);
+            if (nt != 1.0f || nGain_ != 1.0f) {   // smoothed normalisation gain (ReplayGain / R128)
+                for (int i = 0; i < n; i++) {
+                    nGain_ += (nt - nGain_) * gainK_;
+                    for (int c = 0; c < ch_; c++) d[i * ch_ + c] *= nGain_;
+                }
+                if (std::fabs(nGain_ - nt) < 1e-6f) nGain_ = nt;
+                altered = true;
+            }
+            if (ch_ <= 2 && tplOn_.load(std::memory_order_relaxed)) {
+                if (!tplWasOn_) { tpl_.reset(); tplWasOn_ = true; }
+                tpl_.process(d, n);
+                if (tpl_.takeMinGain() < 1.0f) altered = true;
+            } else tplWasOn_ = false;
+        }
+        // visualiser tap (mono mix)
+        uint64_t w = vizWr_.load(std::memory_order_relaxed);
+        for (int i = 0; i < n; i++) {
+            float s = 0.0f;
+            for (int c = 0; c < ch_; c++) s += d[i * ch_ + c];
+            viz_[(size_t)((w + (uint64_t)i) & (VIZ - 1))] = s / (float)ch_;
+        }
+        vizWr_.store(w + (uint64_t)n, std::memory_order_release);
+        // fades (pause / resume) and smoothed volume
+        if (fadeReq_.exchange(false)) { fadeMode_ = 3; fadeG_ = 0.0f; }
+        bool pr = pauseReq_.load(std::memory_order_relaxed);
+        if (pr && fadeMode_ != 0 && fadeMode_ != 1) fadeMode_ = 1;
+        if (!pr && (fadeMode_ == 1 || fadeMode_ == 0)) fadeMode_ = 3;
+        const float step = 1.0f / (float)fadeFrames_;
+        const float tg = bp ? 1.0f : target_.load(std::memory_order_relaxed);
+        if (fadeMode_ != 2 || gain_ != 1.0f || tg != 1.0f) altered = true;
+        for (int i = 0; i < n; i++) {
+            if (fadeMode_ == 1) { fadeG_ -= step; if (fadeG_ <= 0.0f) { fadeG_ = 0.0f; fadeMode_ = 0; } }
+            else if (fadeMode_ == 3) { fadeG_ += step; if (fadeG_ >= 1.0f) { fadeG_ = 1.0f; fadeMode_ = 2; } }
+            gain_ += (tg - gain_) * gainK_;
+            float g = gain_ * (fadeMode_ == 2 ? 1.0f : fadeG_);
+            if (g == 1.0f) continue;
+            for (int c = 0; c < ch_; c++) d[i * ch_ + c] *= g;
+        }
+        if (std::fabs(gain_ - tg) < 1e-6f) gain_ = tg;
+        totBlocks_.fetch_add(1, std::memory_order_relaxed);
+        if (altered) alteredBlocks_.fetch_add(1, std::memory_order_relaxed);
+        lastBlockAltered_.store(altered, std::memory_order_relaxed);
+    }
+
+    int rate_ = 48000, ch_ = 2, fmt_ = F32;
+    size_t fb_ = 8, prime_ = 64, reprime_ = 64, curPrime_ = 64;
+    ByteRing ring_;
+    Peq peq_;
+    std::vector<float> viz_;
+    std::atomic<uint64_t> vizWr_{0};
+    std::atomic<int> vizDelay_{0};
+    std::atomic<uint64_t> flushTarget_{0};
+    std::atomic<uint32_t> flushGen_{0};
+    uint32_t seenFlush_ = 0;
+    std::atomic<bool> eof_{false}, running_{false}, pauseReq_{false}, silent_{false}, fadeReq_{false};
+    std::atomic<uint32_t> underflows_{0};
+    std::atomic<float> target_{1.0f};
+    float gain_ = 1.0f, gainK_ = 0.01f;
+    float fadeG_ = 0.0f;
+    int fadeMode_ = 3;  // 0 = silent after fade-out, 1 = fading out, 2 = full, 3 = fading in
+    int fadeFrames_ = 384;
+    bool primed_ = false;
+    // 9.5 state
+    Convolver conv_;
+    StereoDsp stereo_;
+    TruePeakLimiter tpl_;
+    Spectrum spec_;
+    std::vector<float> specBuf_;
+    int specFft_ = 4096, specBands_ = 48, specRate_ = 0;
+    std::atomic<bool> bitPerfect_{false}, tplOn_{false}, vizInt_{true}, lastBlockAltered_{false};
+    bool tplWasOn_ = false;
+    std::atomic<float> normTarget_{1.0f}, normDb_{0.0f};
+    float nGain_ = 1.0f;
+    std::atomic<uint32_t> cbCount_{0}, ringMin_{UINT32_MAX}, ringMax_{0}, totBlocks_{0}, alteredBlocks_{0};
+    std::mutex irMu_;
+    IrData irSrc_;
+    int irStreamRate_ = 0;
+    bool irNormalize_ = true;
+    float irGainDb_ = 0.f;
+    Convolver::Info convInfo_;
+};
+
+}  // namespace aura

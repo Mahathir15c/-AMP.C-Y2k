@@ -1,0 +1,92 @@
+package com.aura.player;
+
+/**
+ * 9.0: JNI declarations for the native output engine (libaura_native.so = Oboe + Aura core, see app/src/main/cpp).
+ * If the library cannot be loaded (for example an APK built without the NDK), {@link #ok} stays false and Aura keeps using
+ * the classic AudioTrack output, so nothing else changes.
+ */
+final class Nat {
+    private Nat() {
+    }
+
+    static volatile boolean ok;
+    static volatile String loadError = "";
+
+    static {
+        try {
+            System.loadLibrary("aura_native");
+            ok = true;
+        } catch (Throwable t) {
+            ok = false;
+            loadError = String.valueOf(t);
+        }
+    }
+
+    // sample formats (aura::Fmt)
+    static final int F32 = 0, I16 = 1, I24 = 2, I32 = 3;
+
+    static native long nCreate();
+    static native void nDestroy(long h);
+    static native int nOpen(long h, int rate, int ch, int fmt, int dev, int perf, int sharing, int ringMs, boolean strict);
+    static native int nStart(long h);
+    static native int nPause(long h, boolean fade);
+    static native void nFlush(long h);
+    static native void nEof(long h, boolean e);
+    static native void nClose(long h);
+    static native int nRecover(long h);
+    static native boolean nDisconnected(long h);
+    static native int nWriteFloats(long h, float[] a, int off, int count);
+    static native int nWriteBytes(long h, byte[] a, int off, int len);
+    static native long nPlayed(long h);
+    static native long nWritten(long h);
+    static native int nBuffered(long h);
+    static native int nUnderflows(long h);
+    static native int nXruns(long h);
+    static native void nVolume(long h, float v);
+    static native void nPeq(long h, int n, int[] ty, float[] fr, float[] gn, float[] qq, float preLin, boolean on, boolean lim, boolean reset);
+    static native boolean nViz(long h, float[] dst);
+    // 9.5
+    static native void nBitPerfect(long h, boolean on);
+    static native void nNormGain(long h, float db);
+    static native void nLimiter(long h, boolean on, float ceilDb, float relMs);
+    static native void nStereo(long h, float preDb, float bal, float width, float xfeed, boolean mono, boolean swap, boolean invL, boolean invR);
+    static native void nVizInt(long h, boolean on);
+    static native void nSpecCfg(long h, int fft, int bands);
+    static native boolean nSpectrum(long h, float dt, float[] bars, float[] peaks);
+    static native boolean nSpecAxis(long h, float[] hz);
+    static native String nConvLoad(long h, byte[] wav, boolean normalize, float gainDb);
+    static native void nConvEnable(long h, boolean on);
+    static native void nConvClear(long h);
+    static native float[] nLoudness(float[] pcm, int frames, int ch, int rate);
+    static native String nInfo(long h);
+    static native String nErrText(int code);
+    static native String nVersion();
+
+    /** Reads "key=value;" fields from the native info string. */
+    static String field(String info, String key) {
+        if (info == null) {
+            return "";
+        }
+        String k = key + "=";
+        int i = 0;
+        while (i < info.length()) {
+            int e = info.indexOf(';', i);
+            if (e < 0) {
+                e = info.length();
+            }
+            if (info.startsWith(k, i)) {
+                return info.substring(i + k.length(), e);
+            }
+            i = e + 1;
+        }
+        return "";
+    }
+
+    static int intField(String info, String key, int def) {
+        try {
+            return Integer.parseInt(field(info, key));
+        } catch (Exception e) {
+            return def;
+        }
+    }
+}

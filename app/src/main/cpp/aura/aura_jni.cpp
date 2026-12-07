@@ -1,0 +1,149 @@
+// JNI bridge for com.aura.player.Nat. Every call is a thin wrapper; all state lives in aura::Engine.
+#include <jni.h>
+#include <string>
+#include "aura_engine.h"
+
+using aura::Engine;
+
+#define FN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_aura_player_Nat_##name
+static inline Engine* E(jlong h) { return reinterpret_cast<Engine*>(h); }
+
+FN(jlong, nCreate)(JNIEnv*, jclass) { return reinterpret_cast<jlong>(new Engine()); }
+FN(void, nDestroy)(JNIEnv*, jclass, jlong h) { delete E(h); }
+
+FN(jint, nOpen)(JNIEnv*, jclass, jlong h, jint rate, jint ch, jint fmt, jint dev, jint perf, jint sharing, jint ringMs, jboolean strict) {
+    aura::OpenCfg c;
+    c.rate = rate; c.channels = ch; c.fmt = fmt; c.deviceId = dev; c.perf = perf; c.sharing = sharing; c.ringMs = ringMs; c.strict = strict;
+    return E(h)->open(c);
+}
+FN(jint, nStart)(JNIEnv*, jclass, jlong h) { return E(h)->start(); }
+FN(jint, nPause)(JNIEnv*, jclass, jlong h, jboolean fade) { return E(h)->pause(fade); }
+FN(void, nFlush)(JNIEnv*, jclass, jlong h) { E(h)->flush(); }
+FN(void, nEof)(JNIEnv*, jclass, jlong h, jboolean e) { E(h)->markEof(e); }
+FN(void, nClose)(JNIEnv*, jclass, jlong h) { E(h)->close(); }
+FN(jint, nRecover)(JNIEnv*, jclass, jlong h) { return E(h)->recover(); }
+FN(jboolean, nDisconnected)(JNIEnv*, jclass, jlong h) { return E(h)->disconnected(); }
+
+// Non-blocking: copies as many whole frames as fit and returns the number of BYTES accepted.
+FN(jint, nWriteFloats)(JNIEnv* env, jclass, jlong h, jfloatArray a, jint off, jint count) {
+    Engine* e = E(h);
+    size_t fb = e->core().frameBytes();
+    jfloat* p = (jfloat*)env->GetPrimitiveArrayCritical(a, nullptr);
+    if (!p) return -1;
+    size_t frames = (size_t)count * sizeof(float) / fb;
+    size_t n = e->core().writeFrames((const uint8_t*)(p + off), frames);
+    env->ReleasePrimitiveArrayCritical(a, p, JNI_ABORT);
+    return (jint)(n * fb);
+}
+FN(jint, nWriteBytes)(JNIEnv* env, jclass, jlong h, jbyteArray a, jint off, jint len) {
+    Engine* e = E(h);
+    size_t fb = e->core().frameBytes();
+    jbyte* p = (jbyte*)env->GetPrimitiveArrayCritical(a, nullptr);
+    if (!p) return -1;
+    size_t n = e->core().writeFrames((const uint8_t*)(p + off), (size_t)len / fb);
+    env->ReleasePrimitiveArrayCritical(a, p, JNI_ABORT);
+    return (jint)(n * fb);
+}
+
+FN(jlong, nPlayed)(JNIEnv*, jclass, jlong h) { return (jlong)E(h)->core().played(); }
+FN(jlong, nWritten)(JNIEnv*, jclass, jlong h) { return (jlong)E(h)->core().written(); }
+FN(jint, nBuffered)(JNIEnv*, jclass, jlong h) { return (jint)E(h)->core().buffered(); }
+FN(jint, nUnderflows)(JNIEnv*, jclass, jlong h) { return (jint)E(h)->core().underflows(); }
+FN(jint, nXruns)(JNIEnv*, jclass, jlong h) { return E(h)->xruns(); }
+FN(void, nVolume)(JNIEnv*, jclass, jlong h, jfloat v) { E(h)->core().setVolume(v); }
+
+FN(void, nPeq)(JNIEnv* env, jclass, jlong h, jint n, jintArray ty, jfloatArray fr, jfloatArray gn, jfloatArray qq,
+               jfloat preLin, jboolean on, jboolean lim, jboolean reset) {
+    Engine* e = E(h);
+    int cnt = n < 0 ? 0 : (n > 16 ? 16 : n);
+    int t[16] = {0}; float f[16] = {0}, g[16] = {0}, q[16] = {0};
+    if (cnt > 0) {
+        env->GetIntArrayRegion(ty, 0, cnt, t);
+        env->GetFloatArrayRegion(fr, 0, cnt, f);
+        env->GetFloatArrayRegion(gn, 0, cnt, g);
+        env->GetFloatArrayRegion(qq, 0, cnt, q);
+    }
+    e->core().peq().set(cnt, t, f, g, q, preLin, on, lim, reset, e->core().rate());
+}
+
+FN(jboolean, nViz)(JNIEnv* env, jclass, jlong h, jfloatArray dst) {
+    jsize len = env->GetArrayLength(dst);
+    if (len <= 0 || len > 16384) return JNI_FALSE;
+    float tmp[16384];
+    if (!E(h)->core().copyViz(tmp, len)) return JNI_FALSE;
+    env->SetFloatArrayRegion(dst, 0, len, tmp);
+    return JNI_TRUE;
+}
+
+// ---- 9.5: DSP, bit-perfect bypass, spectrum, loudness ----
+FN(void, nBitPerfect)(JNIEnv*, jclass, jlong h, jboolean on) { E(h)->core().setBitPerfect(on); }
+FN(void, nNormGain)(JNIEnv*, jclass, jlong h, jfloat db) { E(h)->core().setNormGainDb(db); }
+FN(void, nLimiter)(JNIEnv*, jclass, jlong h, jboolean on, jfloat ceilDb, jfloat relMs) { E(h)->core().setLimiter(on, ceilDb, relMs); }
+FN(void, nStereo)(JNIEnv*, jclass, jlong h, jfloat preDb, jfloat bal, jfloat width, jfloat xfeed, jboolean mono, jboolean swap, jboolean invL, jboolean invR) {
+    aura::StereoParams p;
+    p.preDb = preDb; p.balance = bal; p.width = width; p.crossfeed = xfeed;
+    p.mono = mono; p.swap = swap; p.invL = invL; p.invR = invR;
+    E(h)->core().stereo().set(p);
+}
+FN(void, nVizInt)(JNIEnv*, jclass, jlong h, jboolean on) { E(h)->core().setVizInt(on); }
+FN(void, nSpecCfg)(JNIEnv*, jclass, jlong h, jint fft, jint bands) { E(h)->core().configureSpectrum(fft, bands); }
+
+// bars / peaks: float[bands] each (bands <= 128). Returns false when no audio has been played yet.
+FN(jboolean, nSpectrum)(JNIEnv* env, jclass, jlong h, jfloat dt, jfloatArray bars, jfloatArray peaks) {
+    jsize nb = env->GetArrayLength(bars), np = env->GetArrayLength(peaks);
+    if (nb < 4 || np < nb || nb > aura::Spectrum::MAXBANDS) return JNI_FALSE;
+    Engine* e = E(h);
+    if (e->core().spectrumEngine().bands() != nb) e->core().configureSpectrum(e->core().spectrumEngine().fftSize() ? e->core().spectrumEngine().fftSize() : 4096, nb);
+    float b[aura::Spectrum::MAXBANDS], p[aura::Spectrum::MAXBANDS];
+    if (!e->core().spectrum(dt, b, p)) return JNI_FALSE;
+    env->SetFloatArrayRegion(bars, 0, e->core().spectrumEngine().bands(), b);
+    env->SetFloatArrayRegion(peaks, 0, e->core().spectrumEngine().bands(), p);
+    return JNI_TRUE;
+}
+// Centre frequency (Hz) of every band of the current spectrum configuration, for axis labels.
+FN(jboolean, nSpecAxis)(JNIEnv* env, jclass, jlong h, jfloatArray hz) {
+    aura::Spectrum& sp = E(h)->core().spectrumEngine();
+    jsize n = env->GetArrayLength(hz);
+    if (sp.bands() == 0 || n < sp.bands()) return JNI_FALSE;
+    float f[aura::Spectrum::MAXBANDS];
+    for (int i = 0; i < sp.bands(); i++) f[i] = sp.bandCenter(i);
+    env->SetFloatArrayRegion(hz, 0, sp.bands(), f);
+    return JNI_TRUE;
+}
+
+// Impulse response (WAV bytes). Returns "ok=1;..." or "ok=0;err=...". Not real-time: call from a worker thread.
+FN(jstring, nConvLoad)(JNIEnv* env, jclass, jlong h, jbyteArray wav, jboolean normalize, jfloat gainDb) {
+    jsize n = env->GetArrayLength(wav);
+    std::vector<uint8_t> buf((size_t)n);
+    env->GetByteArrayRegion(wav, 0, n, (jbyte*)buf.data());
+    aura::Convolver::Info i = E(h)->core().loadIr(buf.data(), buf.size(), normalize, gainDb);
+    char t[256];
+    snprintf(t, sizeof t, "ok=%d;err=%s;irrate=%d;irframes=%d;used=%d;parts=%d;gain=%.2f;resampled=%d;truncated=%d;lat=%d;",
+             i.ok ? 1 : 0, i.ok ? "" : i.text.c_str(), i.irRate, i.irFrames, i.usedFrames, i.partitions, i.gainDb, i.resampled ? 1 : 0, i.truncated ? 1 : 0, aura::Convolver::BLOCK);
+    return env->NewStringUTF(t);
+}
+FN(void, nConvEnable)(JNIEnv*, jclass, jlong h, jboolean on) { E(h)->core().conv().setEnabled(on); }
+FN(void, nConvClear)(JNIEnv*, jclass, jlong h) { E(h)->core().clearIr(); }
+
+// Offline loudness of an interleaved float buffer: {integrated LUFS, short-term LUFS, true peak dBTP, LRA LU}.
+FN(jfloatArray, nLoudness)(JNIEnv* env, jclass, jfloatArray pcm, jint frames, jint ch, jint rate) {
+    jfloatArray out = env->NewFloatArray(4);
+    if (!out || ch < 1 || ch > 2 || frames <= 0 || rate < 8000 || env->GetArrayLength(pcm) < frames * ch) return out;
+    std::vector<float> buf((size_t)frames * ch);
+    env->GetFloatArrayRegion(pcm, 0, frames * ch, buf.data());
+    aura::Loudness m; m.init(rate, ch); m.push(buf.data(), frames);
+    float r[4] = {(float)m.integrated(), (float)m.shortTerm(), (float)m.truePeakDb(), (float)m.range()};
+    env->SetFloatArrayRegion(out, 0, 4, r);
+    return out;
+}
+
+FN(jstring, nInfo)(JNIEnv* env, jclass, jlong h) { return env->NewStringUTF(E(h)->info().c_str()); }
+FN(jstring, nErrText)(JNIEnv* env, jclass, jint code) {
+    std::string s;
+    if (code == Engine::ERR_MISMATCH) s = "stream granted a different rate / channel count / device than requested";
+    else if (code == Engine::ERR_NOT_OPEN) s = "stream not open";
+    else if (code == Engine::ERR_RAW_RECOVER) s = "raw / DoP stream cannot move to another device";
+    else s = oboe::convertToText((oboe::Result)code);
+    return env->NewStringUTF(s.c_str());
+}
+FN(jstring, nVersion)(JNIEnv* env, jclass) { return env->NewStringUTF(oboe::getVersionText()); }

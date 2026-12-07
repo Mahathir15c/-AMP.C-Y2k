@@ -1,0 +1,2 @@
+Oboe 1.11.2 (https://github.com/google/oboe), Apache License 2.0, copied unmodified: include/, src/, CMakeLists.txt, LICENSE, AUTHORS.
+To update: replace these folders with a newer Oboe release; nothing else in the project depends on a specific Oboe version except aura/aura_engine.cpp.
