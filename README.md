@@ -49,29 +49,6 @@ AuraPlayer/
 - Android Studio recent enough for Android Gradle Plugin 8.12 (Narwhal or newer), or just the Gradle wrapper
 - A device or emulator on Android 14 (API 34) or newer
 
-## Open in Android Studio
-
-1. File -> Open -> select the `AuraPlayer` folder.
-2. Let Gradle sync (it downloads Gradle 8.14.2 and the Android Gradle Plugin).
-3. If asked, install SDK platform 36.
-
-## Build a debug APK
-
-```
-./gradlew assembleDebug
-```
-Output: `app/build/outputs/apk/debug/app-debug.apk`. On Windows use `gradlew.bat`.
-
-## Sign a release APK with your own keystore
-
-Never commit a keystore or passwords. `keystore.properties`, `*.jks`, `*.keystore`, `*.p12` and `*.pem` are in `.gitignore`.
-
-1. Create a keystore (once): `keytool -genkeypair -v -keystore my-release-key.jks -alias myalias -keyalg RSA -keysize 3072 -validity 36500`
-2. Put it next to `settings.gradle`, copy `keystore.properties.example` to `keystore.properties` and fill in `storeFile`, `storePassword`, `keyAlias`, `keyPassword`.
-3. `./gradlew assembleRelease`
-4. Verify: `apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk`
-
-Without `keystore.properties` the release build still works but the APK is unsigned.
 
 ## Status
 
