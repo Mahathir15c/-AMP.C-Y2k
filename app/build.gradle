@@ -20,8 +20,8 @@ android {
         applicationId 'com.aura.player'
         minSdk 34
         targetSdk 36
-        versionCode 43
-        versionName '9.7'
+        versionCode 45
+        versionName '10.1'
 
         // 9.0: native engine (Oboe + Aura core); 9.5 adds native DSP blocks and diagnostics. minSdk 34 means every device is 64-bit; x86_64 is for emulators.
         ndk {

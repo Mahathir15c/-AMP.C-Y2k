@@ -7,18 +7,19 @@ import com.aura.player.Y;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Parametric EQ (up to 16 RBJ peaking / low-shelf / high-shelf biquads) plus tanh soft limiter, run after the graphic EQ. Added in 6.5; off by default, bypassed in bit-perfect mode. */
+/** Parametric EQ (10.0: up to 32 RBJ biquads: peaking, low / high shelf, low / high pass, notch, all-pass) plus tanh soft limiter, run after the graphic EQ. Added in 6.5; off by default, bypassed in bit-perfect mode. */
 public class Px {
     static int cr;
     public static volatile boolean lim;
     static int n;
     public static volatile boolean on;
-    static int[] ty = new int[16];
-    static float[] fr = new float[16];
-    static float[] gn = new float[16];
-    static float[] qq = new float[16];
-    static float[] c = new float[80];
-    static float[] z = new float[256];
+    static final int MAXF = 32;
+    static int[] ty = new int[MAXF];
+    static float[] fr = new float[MAXF];
+    static float[] gn = new float[MAXF];
+    static float[] qq = new float[MAXF];
+    static float[] c = new float[MAXF * 5];
+    static float[] z = new float[MAXF * 16];
     static float[] K = new float[6];
     static float pre = 1.0f;
     static String txt = "";
@@ -80,7 +81,7 @@ public class Px {
     /** Computes biquad coefficients for band i. */
     static void coef(int i) {
         int i2 = n;
-        float[] fArr = new float[80];
+        float[] fArr = new float[MAXF * 5];
         float[] fArr2 = K;
         float f = i;
         for (int i3 = 0; i3 < i2; i3++) {
@@ -100,6 +101,8 @@ public class Px {
                     kpk(amp, fcos, fsin);
                 } else if (i4 == 1) {
                     kls(amp, fcos, fsin);
+                } else if (i4 >= 3 && i4 <= 6) {
+                    kflat(i4, fcos, fsin);
                 } else {
                     khs(amp, fcos, fsin);
                 }
@@ -128,6 +131,31 @@ public class Px {
 
     static float fsqrt(float f) {
         return (float) Math.sqrt(f);
+    }
+
+    /** 10.0: low-pass (3), high-pass (4), notch (5) and all-pass (6) coefficient helper (gain is ignored). */
+    static void kflat(int type, float cs, float al) {
+        float[] k = K;
+        if (type == 3) {
+            k[0] = (1.0f - cs) * 0.5f;
+            k[1] = 1.0f - cs;
+            k[2] = k[0];
+        } else if (type == 4) {
+            k[0] = (1.0f + cs) * 0.5f;
+            k[1] = -(1.0f + cs);
+            k[2] = k[0];
+        } else if (type == 5) {
+            k[0] = 1.0f;
+            k[1] = -2.0f * cs;
+            k[2] = 1.0f;
+        } else {
+            k[0] = 1.0f - al;
+            k[1] = -2.0f * cs;
+            k[2] = 1.0f + al;
+        }
+        k[3] = 1.0f + al;
+        k[4] = -2.0f * cs;
+        k[5] = 1.0f - al;
     }
 
     /** High-shelf coefficient helper. */
@@ -195,7 +223,7 @@ public class Px {
         int dp2 = Y.dp(10.0f);
         col.setPadding(dp, dp2, dp, dp2);
         col.addView(Y.t("PARAMETRIC EQ & LIMITER", 11.0f, Y.INK2, true));
-        col.addView(Y.rowSwitch("Parametric EQ", on, new Sw(0), "Up to 16 peaking/shelf filters after the graphic EQ. Bypassed in bit-perfect mode."));
+        col.addView(Y.rowSwitch("Parametric EQ", on, new Sw(0), "Up to 32 filters (peaking, shelves, low/high-pass, notch, all-pass) after the graphic EQ. Bypassed in bit-perfect mode."));
         col.addView(Y.rowNav("Visual editor", "Band sliders, response graph, presets", new View.OnClickListener() {
             @Override
             public void onClick(View view) {
@@ -212,32 +240,25 @@ public class Px {
 
     /** Parses AutoEQ-style text ("Preamp:", "Filter n: ON PK Fc .. Hz Gain .. dB Q ..") into filter arrays. */
     static void parse(String str) {
-        int[] iArr = new int[16];
-        float[] fArr = new float[16];
-        float[] fArr2 = new float[16];
-        float[] fArr3 = new float[16];
+        int[] iArr = new int[MAXF];
+        float[] fArr = new float[MAXF];
+        float[] fArr2 = new float[MAXF];
+        float[] fArr3 = new float[MAXF];
         int i = 0;
         float r6 = 1.0f;
         if (str != null) {
             try {
                 Matcher matcher = Pattern.compile("Preamp:\\s*(-?[0-9.]+)", 2).matcher(str);
                 r6 = matcher.find() ? p10(Float.parseFloat(matcher.group(1)) / 20.0f) : 1.0f;
-                Matcher matcher2 = Pattern.compile("(ON|OFF)\\s+(PK|LSC|HSC|LS|HS)\\s+Fc\\s+([0-9.]+)\\s*Hz\\s+Gain\\s+(-?[0-9.]+)\\s*dB(?:\\s+Q\\s+([0-9.]+))?", 2).matcher(str);
-                while (i < 16) {
+                Matcher matcher2 = Pattern.compile("(ON|OFF)\\s+(PK|LSC|HSC|LPQ|HPQ|LS|HS|LP|HP|NO|AP)\\s+Fc\\s+([0-9.]+)\\s*Hz(?:\\s+Gain\\s+(-?[0-9.]+)\\s*dB)?(?:\\s+Q\\s+([0-9.]+))?", 2).matcher(str);
+                while (i < MAXF) {
                     if (!matcher2.find()) {
                         break;
                     }
                     if (matcher2.group(1).equalsIgnoreCase("ON")) {
-                        char upperCase = Character.toUpperCase(matcher2.group(2).charAt(0));
-                        int i2 = 0;
-                        if (upperCase == 'L') {
-                            i2 = 1;
-                        } else if (upperCase == 'H') {
-                            i2 = 2;
-                        }
-                        iArr[i] = i2;
+                        iArr[i] = typeOf(matcher2.group(2));
                         fArr[i] = Float.parseFloat(matcher2.group(3));
-                        fArr2[i] = Float.parseFloat(matcher2.group(4));
+                        fArr2[i] = matcher2.group(4) != null ? Float.parseFloat(matcher2.group(4)) : 0.0f;
                         String group = matcher2.group(5);
                         fArr3[i] = group != null ? Float.parseFloat(group) : 0.70710677f;
                         i++;
@@ -246,8 +267,8 @@ public class Px {
             } catch (Throwable th) {
             }
         }
-        c = new float[80];
-        z = new float[256];
+        c = new float[MAXF * 5];
+        z = new float[MAXF * 16];
         ty = iArr;
         fr = fArr;
         gn = fArr2;
@@ -260,11 +281,11 @@ public class Px {
 
     /** Applies bands edited by the visual editor (Peq) straight to the audio path without re-parsing text. */
     static void apply(int[] t, float[] f, float[] g, float[] q, int cnt, float preDb, boolean resetState) {
-        int c2 = Math.max(0, Math.min(16, cnt));
-        int[] ty2 = new int[16];
-        float[] fr2 = new float[16];
-        float[] gn2 = new float[16];
-        float[] qq2 = new float[16];
+        int c2 = Math.max(0, Math.min(MAXF, cnt));
+        int[] ty2 = new int[MAXF];
+        float[] fr2 = new float[MAXF];
+        float[] gn2 = new float[MAXF];
+        float[] qq2 = new float[MAXF];
         for (int i = 0; i < c2; i++) {
             ty2[i] = t[i];
             fr2[i] = f[i];
@@ -272,7 +293,7 @@ public class Px {
             qq2[i] = q[i];
         }
         if (resetState) {
-            z = new float[256];
+            z = new float[MAXF * 16];
         }
         ty = ty2;
         fr = fr2;
@@ -282,6 +303,30 @@ public class Px {
         cr = 0;
         n = c2;
         push();
+    }
+
+    /** 10.0: filter type code from an AutoEQ / Equalizer APO token (PK 0, LS 1, HS 2, LP 3, HP 4, NO 5, AP 6). */
+    static int typeOf(String tok) {
+        String t = tok.toUpperCase();
+        if (t.startsWith("LS")) {
+            return 1;
+        }
+        if (t.startsWith("HS")) {
+            return 2;
+        }
+        if (t.startsWith("LP")) {
+            return 3;
+        }
+        if (t.startsWith("HP")) {
+            return 4;
+        }
+        if (t.equals("NO")) {
+            return 5;
+        }
+        if (t.equals("AP")) {
+            return 6;
+        }
+        return 0;
     }
 
     /** Applies a built-in preset profile. */

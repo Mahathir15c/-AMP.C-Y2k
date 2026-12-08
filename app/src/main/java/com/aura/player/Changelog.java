@@ -22,6 +22,19 @@ final class Changelog {
     static final String[] NONE = {};
 
     static final Rel[] ALL = {
+        new Rel(45, "10.1",
+            new String[]{"In-app updates from GitHub Releases: automatic check (delayed after start, at most twice a day), manual check in Settings > About > App Updates, Wi-Fi-only and auto-check switches",
+                "Update dialog in every theme: current / latest version, release date, notes, size, Update now / Later / Remind me later",
+                "Download with progress, pause / resume (HTTP Range), SHA-256 check, package + version + signing-certificate check, then the official Android installer - never a silent install"},
+            new String[]{"Updater downloads only from GitHub over HTTPS and refuses any file whose checksum, package name or signing certificate does not match"}),
+        new Rel(44, "10.0",
+            new String[]{"DSP Studio tab: master switch, live signal-chain picture and one entry per processing block",
+                "Parametric EQ now has 32 filters and 7 types (peaking, low / high shelf, low-pass, high-pass, notch, all-pass), per-filter ON/OFF and RESET, undo / redo, differently shaped graph nodes, graph on top; AutoEQ text with LP / HP / NO / AP lines is understood",
+                "Graphic EQ with 10, 15 or 31 bands (independent settings per layout), pre-amp, response graph, built-in and saved presets, text export / import; the classic 10-band Equalizer is skipped while it is on",
+                "Compressor (threshold, ratio, soft knee, attack, release, make-up, auto make-up), 4-band Dynamic EQ, optional saturation, true-peak limiter controls, live gain-reduction readout",
+                "FIR convolution: load a mono or stereo WAV impulse response, gain, normalise, impulse-response details",
+                "Native engine: documented processing order, thread-safe parameter updates, 71 new desktop tests (filters, dynamics, bypass, bit-perfect separation, thread safety, CPU)"},
+            new String[]{"Mini-player progress strip and lock-screen position follow seeks (9.7)"}),
         new Rel(43, "9.7",
             new String[]{"Now Playing: the progress slider and both time labels now move smoothly every frame, like YouTube, and glide to the new position after a seek",
                 "While you drag the slider, the elapsed and remaining times follow your finger"},

@@ -276,3 +276,18 @@ Items 2-4 are read from the code; none was reproduced on a device.
 - `Engine`: `curPos()` (pending seek target, else `posMs`); `seek()` now notifies `svcPos` immediately and 350 ms later; new hook `svcPos`.
 - `PlayerService`: `publishState()` / `syncPos()` publish `PlaybackState` with `curPos()`; before, the state was only published when the track or play state changed, so the lock-screen slider kept extrapolating from the old position after a seek.
 - `Main.tick`: mini-player strip uses `curPos()`.
+
+## 10.0 changes (DSP Studio, native effects) — versionCode 44
+- `aura_core.h` `Peq`: 32 slots, 7 types (peaking, low/high shelf, low-pass, high-pass, notch, all-pass). `Px.java` / `Peq.java` match (parser accepts PK/LSC/HSC/LS/HS/LP/LPQ/HP/HPQ/NO/AP, gain and Q optional).
+- `aura_fx.h` (new): `Mailbox` (try-lock parameter hand-over), `GraphicLayout` (ISO 10/15/31 bands; processed by a second `Peq`, `Core::geq()`), `Compressor`, `Saturator`, `DynEq` (4 bands).
+- `aura_render.h` processing order: normalisation gain, GEQ, PEQ, convolution, stereo DSP, saturation, dynamic EQ, compressor, true-peak limiter, volume. Everything is skipped (and counted as untouched) in bit-perfect mode. Note: crossfeed moved after convolution; the Java-side balance/width/mono/crossfeed still run before the native stages (linear, so order does not matter).
+- JNI: `nGeq`, `nComp`, `nSat`, `nDynEq`, `nFxStats`. Java: `Fx.java` holds state, persistence (`fx_*` prefs), `Fx.send(h)` and all DSP Studio screens; `Sink.Oboe.syncFx()` hands changes to the stream (also on open / recover).
+- The classic Java 10-band EQ (`Engine.eqRun`) is skipped while the native GEQ runs (`Fx.geqNative`).
+- Main: five tabs (Home, Library, Analyze, DSP, Settings); `Fx.studio()` is the DSP tab. Request code 9 = impulse-response picker.
+- Tests: `tools/native-tests/test_fx.cpp` (71 checks), also run under ASan/UBSan in the notebook.
+
+## 10.1 changes (in-app updates) — versionCode 45
+- `UpdLogic` (pure rules: JSON, release parsing, versionCode comparison, checksum sources, URL allow-list, rate-limit back-off, APK acceptance) and `UpdNet` (HTTP: ETag/304, redirects with per-hop host check, Range resume) have no Android imports and are desktop-tested by `tools/desktop-tests/UpdTest.java`.
+- `Upd` is the Android layer: states, prefs (`upd_*`), dialog, Settings > About > App Updates, download to `getExternalFilesDir("updates")`, SHA-256 + package + versionCode + signing-certificate check, install through a `PackageInstaller` session (system confirmation screen; no FileProvider needed).
+- Release contract: stable (not draft / pre-release) release, body contains `versionCode: N`, asset `AMP.C-<ver>.apk` and `AMP.C-<ver>.apk.sha256`. See GITHUB_RELEASE_GUIDE.md.
+- Manifest adds INTERNET, ACCESS_NETWORK_STATE, REQUEST_INSTALL_PACKAGES. No signing material is part of the source.

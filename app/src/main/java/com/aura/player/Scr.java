@@ -1151,6 +1151,9 @@ public class Scr {
         TextView tech = Y.t(sb.toString(), 12.0f, Y.INK, false);
         tech.setPadding(dp(14.0f), dp(8.0f), dp(14.0f), dp(12.0f));
         tech.setLineSpacing(0.0f, 1.15f);
-        return sub("ABOUT", head, feats, tech);
+        View upd = Y.rowNav("App Updates", "Check for updates, auto-check, Wi-Fi only, release notes", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view) {
+            M().push(Upd.screen());
+        } });
+        return sub("ABOUT", head, upd, feats, tech);
     }
 }

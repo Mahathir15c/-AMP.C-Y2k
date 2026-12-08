@@ -158,6 +158,9 @@ abstract class Sink {
         float lpre;
         boolean lon, llim;
         boolean peqSent;
+        // 10.0 effect blocks: last Fx.ver / Fx.irVer handed to the native side
+        int fxSent = -1;
+        int irSent = -1;
 
         private Oboe(int rate, int ch, int fmt, boolean mayRecover) {
             this.rate = rate;
@@ -188,6 +191,7 @@ abstract class Sink {
             s.devBufFrames = Nat.intField(s.info, "buf", 0);
             s.ringFrames = Nat.intField(s.info, "ring", 0);
             s.syncPeq(true);
+            s.syncFx(true);
             Nat.nBitPerfect(s.h, strict);  // 9.5: a strict (bit-perfect) stream disables every sample-altering stage in the native core
             return s;
         }
@@ -206,6 +210,43 @@ abstract class Sink {
             return info;
         }
 
+        /**
+         * 10.0: hands the DSP Studio blocks (graphic EQ, compressor, dynamic EQ, saturation, limiter, convolution) to the native core when
+         * they changed (or when force is set). Returns the impulse-response info string when an IR was (re)loaded, otherwise "".
+         */
+        String syncFx(boolean force) {
+            if (!isFloat) {
+                return "";
+            }
+            int v = Fx.ver, iv = Fx.irVer;
+            if (!force && fxSent == v && irSent == iv) {
+                return "";
+            }
+            String res = "";
+            synchronized (lk) {
+                if (h == 0) {
+                    return "";
+                }
+                Fx.send(h);
+                if (irSent != iv || force) {
+                    if (Fx.convOn || irSent != -1) {
+                        res = Fx.loadIr(h);
+                        Fx.describeIr(res);
+                    }
+                    irSent = iv;
+                }
+                fxSent = v;
+            }
+            return res;
+        }
+
+        /** 10.0: {compressor max reduction dB, dynamic-EQ min gain dB, dynamic-EQ max gain dB} since the last call, or null. */
+        float[] fxStats() {
+            synchronized (lk) {
+                return h == 0 ? null : Nat.nFxStats(h);
+            }
+        }
+
         /** Pushes the Parametric EQ settings (Px) to the native engine when they changed. */
         void syncPeq(boolean force) {
             if (!isFloat) {
@@ -215,7 +256,7 @@ abstract class Sink {
             float[] fr = Px.fr, gn = Px.gn, qq = Px.qq, z = Px.z;
             int n = Px.n;
             float pre = Px.pre;
-            boolean on = Px.on, lim = Px.lim;
+            boolean on = Px.on && Fx.master, lim = Px.lim && Fx.master;
             if (!force && peqSent && ty == lty && fr == lfr && gn == lgn && qq == lqq && z == lz && n == ln && pre == lpre && on == lon && lim == llim) {
                 return;
             }
@@ -255,6 +296,7 @@ abstract class Sink {
                 routeNote = "Output device changed during playback; continued on the system default route (not bit-perfect).";
             }
             syncPeq(true);
+            syncFx(true);
         }
 
         private void pause1() {
@@ -267,6 +309,7 @@ abstract class Sink {
             int pos = off, left = n;
             while (left > 0) {
                 syncPeq(false);
+                syncFx(false);
                 int took;
                 synchronized (lk) {
                     if (h == 0) {

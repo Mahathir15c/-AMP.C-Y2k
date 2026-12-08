@@ -2,6 +2,7 @@
 #pragma once
 #include "aura_core.h"
 #include "aura_dsp.h"
+#include "aura_fx.h"
 #include <mutex>
 
 namespace aura {
@@ -39,6 +40,9 @@ public:
         fadeG_ = 0.0f;
         fadeMode_ = 3;  // fade in on first audio
         peq_.resetState();
+        geq_.resetState();
+        comp_.prepare(rate); comp_.reset();
+        dyn_.prepare(rate);
         // 9.5 blocks
         stereo_.prepare(rate);
         tpl_.prepare(rate, std::min(ch, 2), -1.0, 120.0);
@@ -141,6 +145,11 @@ public:
     bool silent() const { return silent_.load(); }
     uint32_t underflows() const { return underflows_.load(); }
     Peq& peq() { return peq_; }
+    // 10.0 effect blocks (any non-audio thread)
+    Peq& geq() { return geq_; }
+    Compressor& comp() { return comp_; }
+    DynEq& dynEq() { return dyn_; }
+    Saturator& sat() { return sat_; }
     bool isFloat() const { return fmt_ == F32; }
     int rate() const { return rate_; }
     int channels() const { return ch_; }
@@ -168,10 +177,16 @@ public:
             seenFlush_ = fg;
             ring_.skipTo(flushTarget_.load(std::memory_order_acquire));
             peq_.resetState();
+            geq_.resetState();
+            comp_.reset();
             primed_ = false;
             curPrime_ = prime_;
         }
         peq_.refresh();
+        geq_.refresh();
+        comp_.refresh();
+        dyn_.refresh();
+        sat_.refresh();
         conv_.refresh();
         stereo_.refresh();
         if (!running_.load(std::memory_order_acquire)) {
@@ -242,10 +257,8 @@ private:
         const bool bp = bitPerfect_.load(std::memory_order_relaxed);
         bool altered = false;
         if (!bp) {
-            if (ch_ == 2 && conv_.active()) { conv_.process(d, n); altered = true; }
-            if (peq_.active()) altered = true;
-            peq_.process(d, n, ch_);
-            if (ch_ == 2 && stereo_.active()) { stereo_.process(d, n); altered = true; }
+            // 10.0 documented order: Preamp / normalisation -> Graphic EQ -> Parametric EQ -> Convolution -> Crossfeed / stereo DSP
+            //                        -> Saturation -> Dynamic EQ -> Compressor -> True-peak limiter -> Volume (below) -> Output
             const float nt = normTarget_.load(std::memory_order_relaxed);
             if (nt != 1.0f || nGain_ != 1.0f) {   // smoothed normalisation gain (ReplayGain / R128)
                 for (int i = 0; i < n; i++) {
@@ -255,6 +268,15 @@ private:
                 if (std::fabs(nGain_ - nt) < 1e-6f) nGain_ = nt;
                 altered = true;
             }
+            if (geq_.active()) altered = true;
+            geq_.process(d, n, ch_);
+            if (peq_.active()) altered = true;
+            peq_.process(d, n, ch_);
+            if (ch_ == 2 && conv_.active()) { conv_.process(d, n); altered = true; }
+            if (ch_ == 2 && stereo_.active()) { stereo_.process(d, n); altered = true; }
+            if (sat_.active()) { sat_.process(d, n * ch_); altered = true; }
+            if (dyn_.active()) { dyn_.process(d, n, ch_); altered = true; }
+            if (comp_.active()) { comp_.process(d, n, ch_); altered = true; }
             if (ch_ <= 2 && tplOn_.load(std::memory_order_relaxed)) {
                 if (!tplWasOn_) { tpl_.reset(); tplWasOn_ = true; }
                 tpl_.process(d, n);
@@ -294,7 +316,10 @@ private:
     int rate_ = 48000, ch_ = 2, fmt_ = F32;
     size_t fb_ = 8, prime_ = 64, reprime_ = 64, curPrime_ = 64;
     ByteRing ring_;
-    Peq peq_;
+    Peq peq_, geq_;
+    Compressor comp_;
+    DynEq dyn_;
+    Saturator sat_;
     std::vector<float> viz_;
     std::atomic<uint64_t> vizWr_{0};
     std::atomic<int> vizDelay_{0};

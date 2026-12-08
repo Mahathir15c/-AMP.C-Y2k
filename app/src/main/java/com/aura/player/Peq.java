@@ -19,19 +19,20 @@ import java.util.TreeMap;
 import org.json.JSONObject;
 
 /**
- * Visual Parametric EQ (7.0). A graphical editor for the 16-filter Px engine:
+ * Visual Parametric EQ (7.0, 10.0: 32 filters, 7 types, per-filter enable, undo / redo). A graphical editor for the Px engine:
  * per-band type / frequency / gain / Q controls, a live frequency-response graph
  * with draggable band nodes, auto pre-amp and a preset list. It is built from the
  * same themed widgets as the rest of the app, so it follows all four themes and the
  * 2D (3D effects off) mode.
  */
 public class Peq {
-    static final int MAX = 16;
+    static final int MAX = 32;
     /** Filter columns per row in the band editor. */
     static final int STRIP_COLS = 5;
     static final float FS = 48000.0f;
     static final float GMAX = 30.0f;
-    static final String[] TYPE_NAME = {"Peaking", "Low shelf", "High shelf"};
+    static final String[] TYPE_NAME = {"Peaking", "Low shelf", "High shelf", "Low-pass", "High-pass", "Notch", "All-pass"};
+    static final String[] TYPE_TOKEN = {"PK", "LSC", "HSC", "LPQ", "HPQ", "NO", "AP"};
     static final String[] BUILTIN_NAME = {"Flat", "Bass boost", "Treble boost", "Vocal clarity", "Loudness (V-shape)"};
     static final String[] BUILTIN_TEXT = {
             "",
@@ -41,12 +42,13 @@ public class Peq {
             "Preamp: -5.0 dB\nFilter 1: ON LSC Fc 90 Hz Gain 5.0 dB Q 0.70\nFilter 2: ON PK Fc 1000 Hz Gain -2.0 dB Q 0.80\nFilter 3: ON HSC Fc 9000 Hz Gain 4.0 dB Q 0.70"};
     static final float[] DEFAULT_F = {1000f, 100f, 4000f, 250f, 8000f, 500f, 2000f, 60f, 12000f, 16000f, 32f, 700f, 3000f, 5000f, 150f, 10000f};
 
-    /** One filter. type: 0 = peaking, 1 = low shelf, 2 = high shelf. */
+    /** One filter. type: 0 peaking, 1 low shelf, 2 high shelf, 3 low-pass, 4 high-pass, 5 notch, 6 all-pass (3-6 have no gain). */
     static class Band {
         int type;
         float f;
         float g;
         float q;
+        boolean en = true;
 
         Band(int type, float f, float g, float q) {
             this.type = type;
@@ -71,23 +73,57 @@ public class Peq {
     static LinearLayout presetList;
     static final ArrayList<Col> cols = new ArrayList<>();
     static Runnable saveJob;
+    // 10.0 undo / redo: snapshots of toText(); a burst of edits (a slider drag) is one step
+    static final ArrayList<String> undo = new ArrayList<>();
+    static final ArrayList<String> redo = new ArrayList<>();
+    static String lastText;
+    static long lastChange;
+    static boolean replaying;
+    static TextView undoBtn;
+    static TextView redoBtn;
 
     // ------------------------------------------------------------------ model <-> engine
 
     /** Reads the filters currently loaded in the audio engine. */
     static void pull() {
         bands.clear();
-        int count = Math.min(Px.n, MAX);
-        for (int i = 0; i < count; i++) {
-            float q = Px.qq[i] <= 0.01f ? 0.70710677f : Px.qq[i];
-            bands.add(new Band(Px.ty[i], Px.fr[i], Px.gn[i], q));
+        String text = Px.txt;
+        if (text != null && !text.isEmpty()) {
+            parseFull(text);       // keeps disabled (OFF) filters that the audio engine does not hold
         }
-        float p = Px.n == 0 ? 1.0f : Px.pre;
-        preDb = Math.round(20.0d * Math.log10(Math.max(1.0E-4d, p)) * 10.0d) / 10.0f;
+        if (bands.isEmpty() && Px.n > 0 && (text == null || text.isEmpty())) {
+            int count = Math.min(Px.n, MAX);
+            for (int i = 0; i < count; i++) {
+                float q = Px.qq[i] <= 0.01f ? 0.70710677f : Px.qq[i];
+                bands.add(new Band(Px.ty[i], Px.fr[i], Px.gn[i], q));
+            }
+            float p = Px.pre;
+            preDb = Math.round(20.0d * Math.log10(Math.max(1.0E-4d, p)) * 10.0d) / 10.0f;
+        }
+        if (bands.isEmpty()) {
+            preDb = 0.0f;
+        }
         Main m = Main.I;
         auto = m == null || m.sp.getBoolean("px_auto", true);
         if (selBand >= bands.size()) {
             selBand = -1;
+        }
+    }
+
+    /** Parses AutoEQ text into the model, including filters marked OFF. */
+    static void parseFull(String text) {
+        bands.clear();
+        try {
+            java.util.regex.Matcher pm = java.util.regex.Pattern.compile("Preamp:\\s*(-?[0-9.]+)", 2).matcher(text);
+            preDb = pm.find() ? Float.parseFloat(pm.group(1)) : 0.0f;
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(ON|OFF)\\s+(PK|LSC|HSC|LPQ|HPQ|LS|HS|LP|HP|NO|AP)\\s+Fc\\s+([0-9.]+)\\s*Hz(?:\\s+Gain\\s+(-?[0-9.]+)\\s*dB)?(?:\\s+Q\\s+([0-9.]+))?", 2).matcher(text);
+            while (bands.size() < MAX && m.find()) {
+                Band b = new Band(Px.typeOf(m.group(2)), Float.parseFloat(m.group(3)), m.group(4) != null ? Float.parseFloat(m.group(4)) : 0.0f,
+                        m.group(5) != null ? Float.parseFloat(m.group(5)) : 0.70710677f);
+                b.en = m.group(1).equalsIgnoreCase("ON");
+                bands.add(b);
+            }
+        } catch (Throwable th) {
         }
     }
 
@@ -99,19 +135,36 @@ public class Peq {
                 preTv.setText(fmtDb(preDb));
             }
         }
-        int n = bands.size();
         int[] t = new int[MAX];
         float[] f = new float[MAX];
         float[] g = new float[MAX];
         float[] q = new float[MAX];
-        for (int i = 0; i < n; i++) {
+        int n = 0;
+        for (int i = 0; i < bands.size(); i++) {
             Band b = bands.get(i);
-            t[i] = b.type;
-            f[i] = b.f;
-            g[i] = b.g;
-            q[i] = b.q;
+            if (!b.en) {
+                continue;          // a disabled filter is simply not handed to the audio engine
+            }
+            t[n] = b.type;
+            f[n] = b.f;
+            g[n] = b.type >= 3 ? 0.0f : b.g;
+            q[n] = b.q;
+            n++;
+        }
+        long now = android.os.SystemClock.uptimeMillis();
+        if (!replaying) {
+            if (now - lastChange > 600 && lastText != null) {
+                undo.add(lastText);
+                if (undo.size() > 60) {
+                    undo.remove(0);
+                }
+                redo.clear();
+            }
+            lastChange = now;
         }
         Px.apply(t, f, g, q, n, preDb, resetState);
+        lastText = toText();
+        updateUndoButtons();
         if (cntTv != null) {
             cntTv.setText("FILTERS " + n + "/" + MAX);
         }
@@ -135,8 +188,8 @@ public class Peq {
         sb.append(String.format(Locale.US, "Preamp: %.2f dB", Float.valueOf(preDb)));
         for (int i = 0; i < bands.size(); i++) {
             Band b = bands.get(i);
-            sb.append(String.format(Locale.US, "\nFilter %d: ON %s Fc %.1f Hz Gain %.2f dB Q %.3f", Integer.valueOf(i + 1),
-                    b.type == 0 ? "PK" : b.type == 1 ? "LSC" : "HSC", Float.valueOf(b.f), Float.valueOf(b.g), Float.valueOf(b.q)));
+            sb.append(String.format(Locale.US, "\nFilter %d: %s %s Fc %.1f Hz Gain %.2f dB Q %.3f", Integer.valueOf(i + 1), b.en ? "ON" : "OFF",
+                    TYPE_TOKEN[Math.max(0, Math.min(6, b.type))], Float.valueOf(b.f), Float.valueOf(b.type >= 3 ? 0.0f : b.g), Float.valueOf(b.q)));
         }
         return sb.toString();
     }
@@ -163,6 +216,27 @@ public class Peq {
             a0 = 1.0d + (alpha / a);
             a1 = -2.0d * cs;
             a2 = 1.0d - (alpha / a);
+        } else if (b.type >= 3 && b.type <= 6) {
+            a0 = 1.0d + alpha;
+            a1 = -2.0d * cs;
+            a2 = 1.0d - alpha;
+            if (b.type == 3) {
+                b0 = (1.0d - cs) * 0.5d;
+                b1 = 1.0d - cs;
+                b2 = b0;
+            } else if (b.type == 4) {
+                b0 = (1.0d + cs) * 0.5d;
+                b1 = -(1.0d + cs);
+                b2 = b0;
+            } else if (b.type == 5) {
+                b0 = 1.0d;
+                b1 = -2.0d * cs;
+                b2 = 1.0d;
+            } else {
+                b0 = 1.0d - alpha;
+                b1 = -2.0d * cs;
+                b2 = 1.0d + alpha;
+            }
         } else {
             double beta = 2.0d * Math.sqrt(a) * alpha;
             if (b.type == 1) {
@@ -205,7 +279,7 @@ public class Peq {
         double[] out = new double[hz.length];
         for (int k = 0; k < bands.size(); k++) {
             Band b = bands.get(k);
-            if (b.f >= 0.45f * FS) {
+            if (b.f >= 0.45f * FS || !b.en) {
                 continue;
             }
             double[] c = coef(b);
@@ -348,6 +422,24 @@ public class Peq {
                 path.moveTo(x0, hi);
                 path.lineTo(x0 + ((x1 - x0) * 0.25f), hi);
                 path.cubicTo(x0 + ((x1 - x0) * 0.5f), hi, x0 + ((x1 - x0) * 0.5f), mid, x1, mid);
+            } else if (type == 3) {          // low-pass: flat, then falling
+                path.moveTo(x0, hi);
+                path.lineTo(x0 + ((x1 - x0) * 0.45f), hi);
+                path.cubicTo(x0 + ((x1 - x0) * 0.7f), hi, x0 + ((x1 - x0) * 0.8f), lo, x1, lo);
+            } else if (type == 4) {          // high-pass: rising, then flat
+                path.moveTo(x0, lo);
+                path.cubicTo(x0 + ((x1 - x0) * 0.2f), lo, x0 + ((x1 - x0) * 0.3f), hi, x0 + ((x1 - x0) * 0.55f), hi);
+                path.lineTo(x1, hi);
+            } else if (type == 5) {          // notch: narrow dip
+                path.moveTo(x0, hi);
+                path.lineTo(x0 + ((x1 - x0) * 0.38f), hi);
+                path.lineTo((x0 + x1) / 2.0f, lo);
+                path.lineTo(x0 + ((x1 - x0) * 0.62f), hi);
+                path.lineTo(x1, hi);
+            } else if (type == 6) {          // all-pass: flat line with a phase mark
+                path.moveTo(x0, mid);
+                path.lineTo(x1, mid);
+                path.addCircle((x0 + x1) / 2.0f, mid, 4.0f * d, Path.Direction.CW);
             } else {
                 path.moveTo(x0, mid);
                 path.cubicTo(x0 + ((x1 - x0) * 0.5f), mid, x0 + ((x1 - x0) * 0.5f), hi, x1 - ((x1 - x0) * 0.25f), hi);
@@ -369,6 +461,7 @@ public class Peq {
         TextView gain;
         TextView q;
         Ui.VSlider sl;
+        TextView en;
         Band band;
 
         void refresh() {
@@ -376,6 +469,13 @@ public class Peq {
             gain.setText(fmtGain(band.g));
             q.setText(String.format(Locale.US, "%.2f", Float.valueOf(band.q)));
             sl.set(band.g);
+            boolean hasGain = band.type <= 2;
+            sl.setAlpha(hasGain ? 1.0f : 0.3f);
+            gain.setAlpha(hasGain ? 1.0f : 0.3f);
+            root.setAlpha(band.en ? 1.0f : 0.45f);
+            if (en != null) {
+                en.setText(band.en ? "ON" : "OFF");
+            }
             icon.type = band.type;
             icon.invalidate();
             int idx = bands.indexOf(band);
@@ -407,6 +507,9 @@ public class Peq {
             @Override
             public void on(int i) {
                 band.type = i;
+                if (i >= 3) {
+                    band.g = 0.0f;
+                }
                 c.refresh();
                 graph.invalidate();
                 push(false);
@@ -466,6 +569,26 @@ public class Peq {
         }); } });
         c.root.addView(c.q, wlp(dp(64.0f), -2, 4.0f));
 
+        c.en = Y.btn("ON", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View v) {
+            band.en = !band.en;
+            c.refresh();
+            graph.invalidate();
+            push(true);
+        } });
+        c.en.setTextSize(10.0f);
+        c.en.setPadding(dp(2.0f), dp(6.0f), dp(2.0f), dp(6.0f));
+        c.root.addView(c.en, wlp(dp(64.0f), -2, 6.0f));
+        TextView rst = Y.btn("RESET", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View v) {
+            band.g = 0.0f;
+            band.q = band.type == 0 || band.type == 5 ? 1.0f : 0.71f;
+            band.en = true;
+            c.refresh();
+            graph.invalidate();
+            push(true);
+        } });
+        rst.setTextSize(10.0f);
+        rst.setPadding(dp(2.0f), dp(6.0f), dp(2.0f), dp(6.0f));
+        c.root.addView(rst, wlp(dp(64.0f), -2, 4.0f));
         TextView del = Y.btn("DEL", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View v) {
             bands.remove(band);
             if (selBand >= bands.size()) {
@@ -650,15 +773,35 @@ public class Peq {
             for (int i = 0; i < bands.size(); i++) {
                 Band b = bands.get(i);
                 float x = xOf(Math.max(20.0f, Math.min(20000.0f, b.f)));
-                float y = Math.max(area.top, Math.min(area.bottom, yOf(b.g)));
+                float y = Math.max(area.top, Math.min(area.bottom, yOf(b.type >= 3 ? 0.0 : b.g)));
                 boolean sel = i == selBand;
+                float rad = (sel ? 9.0f : 7.0f) * d;
                 p.setStyle(Paint.Style.FILL);
                 p.setColor(Th.m(sel ? com.aura.player.Y.G1 : com.aura.player.Y.S2));
-                canvas.drawCircle(x, y, (sel ? 9.0f : 7.0f) * d, p);
+                p.setAlpha(b.en ? 255 : 90);
+                // node shape follows the filter type: circle (bell), rounded square (shelves), diamond (pass / notch / all-pass)
+                if (b.type == 1 || b.type == 2) {
+                    canvas.drawRoundRect(x - rad, y - rad, x + rad, y + rad, 3.0f * d, 3.0f * d, p);
+                } else if (b.type >= 3) {
+                    path.reset();
+                    path.moveTo(x, y - rad * 1.2f);
+                    path.lineTo(x + rad * 1.2f, y);
+                    path.lineTo(x, y + rad * 1.2f);
+                    path.lineTo(x - rad * 1.2f, y);
+                    path.close();
+                    canvas.drawPath(path, p);
+                } else {
+                    canvas.drawCircle(x, y, rad, p);
+                }
                 p.setStyle(Paint.Style.STROKE);
                 p.setStrokeWidth(1.5f * d);
                 p.setColor(Th.m(com.aura.player.Y.S4));
-                canvas.drawCircle(x, y, (sel ? 9.0f : 7.0f) * d, p);
+                if (b.type == 1 || b.type == 2) {
+                    canvas.drawRoundRect(x - rad, y - rad, x + rad, y + rad, 3.0f * d, 3.0f * d, p);
+                } else if (b.type < 3) {
+                    canvas.drawCircle(x, y, rad, p);
+                }
+                p.setAlpha(255);
                 p.setStyle(Paint.Style.FILL);
                 p.setColor(Th.m(com.aura.player.Y.INK));
                 p.setTextAlign(Paint.Align.CENTER);
@@ -670,8 +813,8 @@ public class Peq {
                 Band b = bands.get(selBand);
                 p.setTextAlign(Paint.Align.LEFT);
                 p.setColor(ink);
-                canvas.drawText(String.format(Locale.US, "#%d  %s  %s Hz  %s dB  Q %.2f", Integer.valueOf(selBand + 1), b.type == 0 ? "PK" : b.type == 1 ? "LS" : "HS",
-                        fmtHz(b.f), fmtGain(b.g), Float.valueOf(b.q)), area.left + (4.0f * d), area.top + (11.0f * d), p);
+                canvas.drawText(String.format(Locale.US, "#%d  %s  %s Hz  %s dB  Q %.2f", Integer.valueOf(selBand + 1), TYPE_TOKEN[Math.max(0, Math.min(6, b.type))],
+                        fmtHz(b.f), fmtGain(b.type >= 3 ? 0.0f : b.g), Float.valueOf(b.q)), area.left + (4.0f * d), area.top + (11.0f * d), p);
             }
         }
 
@@ -682,7 +825,7 @@ public class Peq {
             for (int i = 0; i < bands.size(); i++) {
                 Band b = bands.get(i);
                 float bx = xOf(Math.max(20.0f, Math.min(20000.0f, b.f)));
-                float by = Math.max(area.top, Math.min(area.bottom, yOf(b.g)));
+                float by = Math.max(area.top, Math.min(area.bottom, yOf(b.type >= 3 ? 0.0 : b.g)));
                 float dist = (float) Math.hypot(x - bx, y - by);
                 if (dist < best) {
                     best = dist;
@@ -713,7 +856,9 @@ public class Peq {
             if (action == MotionEvent.ACTION_MOVE) {
                 Band b = bands.get(drag);
                 b.f = clamp((float) Math.round(hzOf(clamp(e.getX(), area.left, area.right))), 20.0f, 20000.0f);
-                b.g = round1(clamp(dbOf(e.getY()), -GMAX, GMAX));
+                if (b.type <= 2) {
+                    b.g = round1(clamp(dbOf(e.getY()), -GMAX, GMAX));
+                }
                 if (b.f > 1000.0f) {
                     b.f = Math.round(b.f / 5.0f) * 5.0f;
                 }
@@ -731,6 +876,54 @@ public class Peq {
             }
             return true;
         }
+    }
+
+    // ------------------------------------------------------------------ undo / redo (10.0)
+
+    static void updateUndoButtons() {
+        if (undoBtn != null) {
+            undoBtn.setAlpha(undo.isEmpty() ? 0.4f : 1.0f);
+        }
+        if (redoBtn != null) {
+            redoBtn.setAlpha(redo.isEmpty() ? 0.4f : 1.0f);
+        }
+    }
+
+    static void restore(String text) {
+        replaying = true;
+        try {
+            parseFull(text);
+            selBand = -1;
+            rebuildStrip();
+            if (graph != null) {
+                graph.invalidate();
+            }
+            push(true);
+            if (preTv != null) {
+                preTv.setText(fmtDb(preDb));
+            }
+        } finally {
+            replaying = false;
+        }
+        lastChange = 0;
+        lastText = toText();
+        updateUndoButtons();
+    }
+
+    static void doUndo() {
+        if (undo.isEmpty()) {
+            return;
+        }
+        redo.add(toText());
+        restore(undo.remove(undo.size() - 1));
+    }
+
+    static void doRedo() {
+        if (redo.isEmpty()) {
+            return;
+        }
+        undo.add(toText());
+        restore(redo.remove(redo.size() - 1));
     }
 
     // ------------------------------------------------------------------ presets
@@ -865,6 +1058,10 @@ public class Peq {
         final Main M = Main.I;
         pull();
         selPreset = M.sp.getString("px_pname", null);
+        undo.clear();
+        redo.clear();
+        lastText = toText();
+        lastChange = 0;
         LinearLayout root = Y.col();
         root.addView(Y.bar("PARAMETRIC EQ", "ic_back", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view) {
             M.pop();
@@ -872,12 +1069,23 @@ public class Peq {
         LinearLayout body = Y.col();
         body.setPadding(dp(10.0f), dp(8.0f), dp(10.0f), dp(12.0f));
 
+        // ---- response graph panel
+        Ui.Panel gp = Y.panel(3, true);
+        LinearLayout c3 = Y.col();
+        c3.setPadding(dp(8.0f), dp(12.0f), dp(8.0f), dp(10.0f));
+        c3.addView(Y.t("FREQUENCY RESPONSE", 12.0f, Y.LF, true));
+        graph = new Graph(M);
+        c3.addView(graph, wlp(-1, dp(230.0f), 8.0f));
+        c3.addView(Y.t("Drag the numbered dots: sideways = frequency, up/down = gain", 10.0f, -8410806, true), Y.lp(-1, -2, 6.0f));
+        gp.addView(c3);
+        body.addView(gp, Y.lp(-1, -2, 8.0f));
+
         // ---- controls panel
         Ui.Panel ctl = Y.panel(0, true);
         LinearLayout c1 = Y.col();
         c1.setPadding(dp(12.0f), dp(12.0f), dp(12.0f), dp(12.0f));
         c1.addView(Y.t("PARAMETRIC EQ", 14.0f, Y.INK, true));
-        TextView hint = Y.t("Up to 16 peaking / shelf filters, applied after the graphic EQ. Bypassed in bit-perfect mode.", 10.0f, Y.INK2, false);
+        TextView hint = Y.t("Up to 32 filters (peaking, shelves, low / high-pass, notch, all-pass), applied after the graphic EQ. Bypassed in bit-perfect mode.", 10.0f, Y.INK2, false);
         c1.addView(hint, Y.lp(-2, -2, 2.0f));
         c1.addView(toggleRow("ENABLE", null, Px.on, new Y.BoolCb() {
             @Override
@@ -986,24 +1194,42 @@ public class Peq {
             graph.invalidate();
             push(true);
         } }));
+        undoBtn = Y.btn("UNDO", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View v) {
+            doUndo();
+        } });
+        redoBtn = Y.btn("REDO", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View v) {
+            doRedo();
+        } });
+        LinearLayout ur = Y.row();
+        ur.addView(undoBtn, new LinearLayout.LayoutParams(0, -2, 1.0f));
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(0, -2, 1.0f);
+        rl.leftMargin = dp(6.0f);
+        ur.addView(redoBtn, rl);
+        LinearLayout.LayoutParams rl2 = new LinearLayout.LayoutParams(0, -2, 1.0f);
+        rl2.leftMargin = dp(6.0f);
+        ur.addView(Y.btn("RESET ALL", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View v) {
+            Y.list("Remove all filters?", new String[]{"Cancel", "Remove all (can be undone)"}, new Y.IntCb() {
+                @Override
+                public void on(int i) {
+                    if (i == 1) {
+                        bands.clear();
+                        selBand = -1;
+                        rebuildStrip();
+                        graph.invalidate();
+                        push(true);
+                    }
+                }
+            });
+        } }), rl2);
         c2.addView(head);
+        c2.addView(ur, Y.lp(-1, -2, 8.0f));
+        updateUndoButtons();
         strip = Y.col();
         strip.setPadding(0, dp(8.0f), 0, 0);
         c2.addView(strip, new LinearLayout.LayoutParams(-1, -2));
         c2.addView(Y.t("All filters are shown here · drag a slider (0.1 dB) · tap a value to type it", 10.0f, -8410806, true), Y.lp(-1, -2, 6.0f));
         bp.addView(c2);
         body.addView(bp, Y.lp(-1, -2, 8.0f));
-
-        // ---- response graph panel
-        Ui.Panel gp = Y.panel(3, true);
-        LinearLayout c3 = Y.col();
-        c3.setPadding(dp(8.0f), dp(12.0f), dp(8.0f), dp(10.0f));
-        c3.addView(Y.t("FREQUENCY RESPONSE", 12.0f, Y.LF, true));
-        graph = new Graph(M);
-        c3.addView(graph, wlp(-1, dp(230.0f), 8.0f));
-        c3.addView(Y.t("Drag the numbered dots: sideways = frequency, up/down = gain", 10.0f, -8410806, true), Y.lp(-1, -2, 6.0f));
-        gp.addView(c3);
-        body.addView(gp, Y.lp(-1, -2, 8.0f));
 
         // ---- preset panel
         Ui.Panel pp = Y.panel(0, true);

@@ -102,9 +102,9 @@ public class Main extends Activity {
     public final Map<String, List<String>> pls = new LinkedHashMap();
     public final Map<String, List<Engine.T>> albums = new TreeMap(String.CASE_INSENSITIVE_ORDER);
     public final Map<String, List<Engine.T>> artists = new TreeMap(String.CASE_INSENSITIVE_ORDER);
-    View[] pages = new View[4];
-    TextView[] navT = new TextView[4];
-    ImageView[] navI = new ImageView[4];
+    View[] pages = new View[5];
+    TextView[] navT = new TextView[5];
+    ImageView[] navI = new ImageView[5];
     final List<View> stack = new ArrayList();
     final List<Runnable> ticks = new ArrayList();
     final List<Runnable> refreshers = new ArrayList();
@@ -411,7 +411,9 @@ public class Main extends Activity {
         this.sp = sharedPreferences;
         Th.load(sharedPreferences);
         Px.load(sharedPreferences);
+        Fx.load(sharedPreferences);
         this.h = new Handler(Looper.getMainLooper());
+        Upd.start();
         this.ex = Executors.newFixedThreadPool(2);
         this.scanEx = Executors.newSingleThreadExecutor();
         if (Engine.I == null) {
@@ -933,7 +935,8 @@ public class Main extends Activity {
         this.pages[0] = Pl.home();
         this.pages[1] = libraryPage();
         this.pages[2] = Scr.analyze();
-        this.pages[3] = Scr.settings();
+        this.pages[3] = Fx.studio();
+        this.pages[4] = Scr.settings();
         for (View view : this.pages) {
             this.body.addView(view, new FrameLayout.LayoutParams(-1, -1));
         }
@@ -974,9 +977,9 @@ public class Main extends Activity {
         this.nav = Y.row();
         Y.silver(this.nav, 0.0f);
         this.nav.setPadding(Y.dp(6.0f), Y.dp(5.0f), Y.dp(6.0f), Y.dp(5.0f));
-        String[] strArr = {"Home", "Library", "Analyze", "Settings"};
-        String[] strArr2 = {"ic_home", "ic_lib", "ic_wave", "ic_gear"};
-        for (int i_ = 0; i_ < 4; i_++) {
+        String[] strArr = {"Home", "Library", "Analyze", "DSP", "Settings"};
+        String[] strArr2 = {"ic_home", "ic_lib", "ic_wave", "ic_sliders", "ic_gear"};
+        for (int i_ = 0; i_ < 5; i_++) {
             final int i = i_;
             LinearLayout col2 = Y.col();
             col2.setGravity(1);
@@ -1018,7 +1021,7 @@ public class Main extends Activity {
         boolean z = i != tab;
         tab = i;
         int i2 = 0;
-        while (i2 < 4) {
+        while (i2 < 5) {
             this.pages[i2].setVisibility(i2 == i ? 0 : 8);
             Th.tc(this.navT[i2], Y.INK);
             if (i2 == i) {
@@ -1231,6 +1234,12 @@ public class Main extends Activity {
         Uri data;
         if (i == 7) {
             Dxd.onWriteGranted(i2 == -1);
+            return;
+        }
+        if (i == 9) {   // 10.0: convolution impulse response
+            if (i2 == -1 && intent != null && intent.getData() != null) {
+                Fx.onIrPicked(intent.getData());
+            }
             return;
         }
         if (i == 3) {

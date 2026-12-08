@@ -1124,7 +1124,7 @@ public class Engine {
 
     /** DSP chain + output for interleaved float frames (shared by the MediaCodec and native-WAV paths). */
     void writeF(Out out, float[] fArr, int i3, long nanoTime) {
-        if (this.eqOn && !out.mix) {
+        if (this.eqOn && !out.mix && !Fx.geqNative(out)) {   // 10.0: the native graphic EQ replaces the classic one while it is on
             eqRun(out, fArr, i3);
         }
         if (!out.mix) {

@@ -72,12 +72,12 @@ private:
 };
 
 // ------------------------------------------------------------------------------------------------
-// Parametric EQ: up to 16 RBJ biquads (peaking / low shelf / high shelf) + tanh soft limiter.
+// Parametric EQ: up to 32 RBJ biquads (0 peaking, 1 low shelf, 2 high shelf, 3 low-pass, 4 high-pass, 5 notch, 6 all-pass) + tanh soft limiter.
 // Coefficients follow the Java Px class (AuraPlayer 6.5+) exactly; the arithmetic runs in double.
 // ------------------------------------------------------------------------------------------------
 class Peq {
 public:
-    static constexpr int MAXB = 16;
+    static constexpr int MAXB = 32;
     static constexpr int MAXCH = 2;
 
     // Writer side (any non-audio thread).
@@ -175,6 +175,18 @@ public:
             K[3] = p + mc + s;
             K[4] = (m + pc) * -2.0;
             K[5] = (p + mc) - s;
+        } else if (type == 3) {  // low-pass (gain ignored)
+            K[0] = (1.0 - cs) * 0.5; K[1] = 1.0 - cs; K[2] = K[0];
+            K[3] = 1.0 + al; K[4] = -2.0 * cs; K[5] = 1.0 - al;
+        } else if (type == 4) {  // high-pass (gain ignored)
+            K[0] = (1.0 + cs) * 0.5; K[1] = -(1.0 + cs); K[2] = K[0];
+            K[3] = 1.0 + al; K[4] = -2.0 * cs; K[5] = 1.0 - al;
+        } else if (type == 5) {  // notch (gain ignored)
+            K[0] = 1.0; K[1] = -2.0 * cs; K[2] = 1.0;
+            K[3] = 1.0 + al; K[4] = -2.0 * cs; K[5] = 1.0 - al;
+        } else if (type == 6) {  // all-pass (gain ignored): unity magnitude, phase only
+            K[0] = 1.0 - al; K[1] = -2.0 * cs; K[2] = 1.0 + al;
+            K[3] = 1.0 + al; K[4] = -2.0 * cs; K[5] = 1.0 - al;
         } else {  // high shelf
             double s = 2.0 * std::sqrt(A) * al;
             double p = A + 1.0, m = A - 1.0, mc = m * cs, pc = p * cs;

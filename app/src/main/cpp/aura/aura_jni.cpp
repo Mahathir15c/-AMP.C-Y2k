@@ -4,6 +4,10 @@
 #include "aura_engine.h"
 
 using aura::Engine;
+using aura::GraphicLayout;
+using aura::CompParams;
+using aura::SatParams;
+using aura::DynEqParams;
 
 #define FN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_aura_player_Nat_##name
 static inline Engine* E(jlong h) { return reinterpret_cast<Engine*>(h); }
@@ -55,8 +59,8 @@ FN(void, nVolume)(JNIEnv*, jclass, jlong h, jfloat v) { E(h)->core().setVolume(v
 FN(void, nPeq)(JNIEnv* env, jclass, jlong h, jint n, jintArray ty, jfloatArray fr, jfloatArray gn, jfloatArray qq,
                jfloat preLin, jboolean on, jboolean lim, jboolean reset) {
     Engine* e = E(h);
-    int cnt = n < 0 ? 0 : (n > 16 ? 16 : n);
-    int t[16] = {0}; float f[16] = {0}, g[16] = {0}, q[16] = {0};
+    int cnt = n < 0 ? 0 : (n > 32 ? 32 : n);
+    int t[32] = {0}; float f[32] = {0}, g[32] = {0}, q[32] = {0};
     if (cnt > 0) {
         env->GetIntArrayRegion(ty, 0, cnt, t);
         env->GetFloatArrayRegion(fr, 0, cnt, f);
@@ -64,6 +68,55 @@ FN(void, nPeq)(JNIEnv* env, jclass, jlong h, jint n, jintArray ty, jfloatArray f
         env->GetFloatArrayRegion(qq, 0, cnt, q);
     }
     e->core().peq().set(cnt, t, f, g, q, preLin, on, lim, reset, e->core().rate());
+}
+
+// ---- 10.0: graphic EQ (10 / 15 / 31 bands), compressor, saturation, dynamic EQ ----
+FN(void, nGeq)(JNIEnv* env, jclass, jlong h, jint mode, jfloatArray gains, jfloat preDb, jboolean on) {
+    Engine* e = E(h);
+    const int cnt = GraphicLayout::count(mode);
+    float g[31] = {0};
+    jsize len = gains ? env->GetArrayLength(gains) : 0;
+    if (len > 0) env->GetFloatArrayRegion(gains, 0, len < cnt ? len : cnt, g);
+    int t[32] = {0}; float f[32] = {0}, gg[32] = {0}, q[32] = {0};
+    const float* fr = GraphicLayout::freqs(mode);
+    int n = 0;
+    for (int i = 0; i < cnt; i++) {
+        if (g[i] == 0.f) continue;             // flat bands cost nothing
+        t[n] = 0; f[n] = fr[i]; gg[n] = g[i]; q[n] = GraphicLayout::q(mode); n++;
+    }
+    if (n == 0 && preDb != 0.f) { t[0] = 0; f[0] = 1000.f; gg[0] = 0.f; q[0] = 1.f; n = 1; }   // keeps the pre-amp alive
+    e->core().geq().set(n, t, f, gg, q, std::pow(10.f, preDb / 20.f), on, false, false, e->core().rate());
+}
+FN(void, nComp)(JNIEnv*, jclass, jlong h, jboolean on, jfloat thr, jfloat ratio, jfloat knee, jfloat att, jfloat rel, jfloat makeup, jboolean autoMk) {
+    CompParams p; p.on = on; p.thrDb = thr; p.ratio = ratio; p.kneeDb = knee; p.attMs = att; p.relMs = rel; p.makeupDb = makeup; p.autoMakeup = autoMk;
+    E(h)->core().comp().set(p);
+}
+FN(void, nSat)(JNIEnv*, jclass, jlong h, jboolean on, jfloat drive, jfloat mix) {
+    SatParams p; p.on = on; p.driveDb = drive; p.mix = mix;
+    E(h)->core().sat().set(p);
+}
+// bands: 9 floats per band = on, f, q, thr, ratio, range, att, rel, mode
+FN(void, nDynEq)(JNIEnv* env, jclass, jlong h, jboolean on, jint n, jfloatArray bands) {
+    DynEqParams p; p.on = on;
+    n = n < 0 ? 0 : (n > 4 ? 4 : n);
+    float v[36] = {0};
+    jsize len = bands ? env->GetArrayLength(bands) : 0;
+    if (len > 36) len = 36;
+    if (len > 0) env->GetFloatArrayRegion(bands, 0, len, v);
+    p.n = (int)std::min<jsize>(n, len / 9);
+    for (int i = 0; i < p.n; i++) {
+        const float* b = v + 9 * i;
+        p.b[i].on = b[0] != 0.f; p.b[i].f = b[1]; p.b[i].q = b[2]; p.b[i].thrDb = b[3]; p.b[i].ratio = b[4];
+        p.b[i].rangeDb = b[5]; p.b[i].attMs = b[6]; p.b[i].relMs = b[7]; p.b[i].mode = (int)b[8];
+    }
+    E(h)->core().dynEq().set(p);
+}
+// live readings since the last call: {compressor max reduction dB (<=0), dyn-EQ min gain dB, dyn-EQ max gain dB}
+FN(jfloatArray, nFxStats)(JNIEnv* env, jclass, jlong h) {
+    float v[3] = {E(h)->core().comp().takeMaxReductionDb(), E(h)->core().dynEq().takeMinGainDb(), E(h)->core().dynEq().takeMaxGainDb()};
+    jfloatArray a = env->NewFloatArray(3);
+    env->SetFloatArrayRegion(a, 0, 3, v);
+    return a;
 }
 
 FN(jboolean, nViz)(JNIEnv* env, jclass, jlong h, jfloatArray dst) {

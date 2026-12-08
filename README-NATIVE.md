@@ -5,10 +5,10 @@ The only audio-output change is that the output can now be a native Oboe stream 
 
 ## Rebuilding (phone only, free)
 
-1. Open `tools/colab/AMP.C_Build_og20.1.ipynb` in Google Colab (upload it to colab.research.google.com, free tier is enough).
+1. Open `tools/colab/AMP.C_Build_og21.ipynb` in Google Colab (upload it to colab.research.google.com, free tier is enough).
 2. Run cell 1 (installs JDK 17, Android SDK 36, build-tools, CMake 3.22.1, NDK 27 — about 5 minutes).
-3. Run cell 2 and pick `AMP.C-source_og20.1.zip` plus your `og-signing-PRIVATE.zip` (so the APK is signed with your key and installs over the old one).
-4. Run cells 3, 4, 5. Cell 5 downloads `AMP.C-9_7.apk` and a clean `AMP.C-source_og20.1.zip`.
+3. Run cell 2 and pick `AMP.C-source_og21.zip` plus your `og-signing-PRIVATE.zip` (so the APK is signed with your key and installs over the old one).
+4. Run cells 3, 4, 5. Cell 5 downloads `AMP.C-10_0.apk` and a clean `AMP.C-source_og21.zip`.
 
 Cell 4 retries up to 3 times and fixes the common causes by itself (licences, NDK/CMake version, network hiccups). If a build still fails it prints the error lines; send those to Claude.
 You can also build on any computer with `./gradlew assembleRelease` (needs JDK 17, Android SDK 36, NDK `27.2.12479018` or `-PauraNdk=<installed version>`, CMake 3.22.1).

@@ -58,6 +58,12 @@ final class Nat {
     static native void nConvEnable(long h, boolean on);
     static native void nConvClear(long h);
     static native float[] nLoudness(float[] pcm, int frames, int ch, int rate);
+    // 10.0: graphic EQ (mode 10 / 15 / 31), compressor, saturation, dynamic EQ (9 floats per band: on, f, q, thr, ratio, range, att, rel, mode)
+    static native void nGeq(long h, int mode, float[] gainsDb, float preDb, boolean on);
+    static native void nComp(long h, boolean on, float thrDb, float ratio, float kneeDb, float attMs, float relMs, float makeupDb, boolean autoMakeup);
+    static native void nSat(long h, boolean on, float driveDb, float mix);
+    static native void nDynEq(long h, boolean on, int n, float[] bands);
+    static native float[] nFxStats(long h);
     static native String nInfo(long h);
     static native String nErrText(int code);
     static native String nVersion();
