@@ -208,8 +208,80 @@ public class Ui {
         float grabDy;
         boolean grabbed;
 
+        /**
+         * 10.2: for sliders placed inside a HorizontalScrollView (Graphic EQ "BANDS (dB)"). Without this the slider claims every touch,
+         * so the row could never be swiped. Rules: a touch on the handle is reserved for the slider only until the finger has moved
+         * a few dp - a vertical move sets the value, a horizontal move hands the gesture to the scroller; a touch anywhere else on the
+         * track never blocks scrolling, and a plain tap (no movement) jumps the handle to that point.
+         */
+        public boolean swipeFriendly;
+        float sfX0, sfY0;
+        /** 0 idle, 1 handle touched (undecided), 2 dragging the value, 3 track touched (tap pending), 4 gesture belongs to the scroller. */
+        int sfMode;
+
+        void sfApply(float y) {
+            float f = 12.0f * Main.I.d;
+            float v = 1.0f - ((y - f) / (getHeight() - (f * 2.0f)));
+            set(Math.round(((v * (this.max - this.min)) + this.min) / this.step) * this.step);
+            if (this.cb != null) {
+                this.cb.v(this.val, true);
+            }
+        }
+
+        boolean swipeTouch(MotionEvent ev) {
+            float d = Main.I.d;
+            int a = ev.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) {
+                sfX0 = ev.getX();
+                sfY0 = ev.getY();
+                float dy = ev.getY() - yOf(this.val);
+                if (Math.abs(dy) <= 22.0f * d && Math.abs(ev.getX() - getWidth() / 2.0f) <= 30.0f * d) {
+                    sfMode = 1;
+                    grabDy = dy;
+                    getParent().requestDisallowInterceptTouchEvent(true);   // protects a vertical drag from the page scroll until the direction is known
+                } else {
+                    sfMode = 3;
+                }
+                return true;
+            }
+            if (a == MotionEvent.ACTION_MOVE) {
+                float ax = Math.abs(ev.getX() - sfX0), ay = Math.abs(ev.getY() - sfY0);
+                if (sfMode == 1) {
+                    if (Math.max(ax, ay) < 4.0f * d) {
+                        return true;
+                    }
+                    if (ax > ay) {
+                        sfMode = 4;
+                        getParent().requestDisallowInterceptTouchEvent(false);   // horizontal: let the BANDS row scroll
+                        return true;
+                    }
+                    sfMode = 2;
+                }
+                if (sfMode == 2) {
+                    sfApply(ev.getY() - grabDy);
+                } else if (sfMode == 3 && Math.max(ax, ay) > android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
+                    sfMode = 4;
+                }
+                return true;
+            }
+            if (a == MotionEvent.ACTION_UP) {
+                if (sfMode == 3) {
+                    sfApply(ev.getY());   // tap on the track
+                }
+                sfMode = 0;
+                return true;
+            }
+            if (a == MotionEvent.ACTION_CANCEL) {
+                sfMode = 0;
+            }
+            return true;
+        }
+
         @Override
         public boolean onTouchEvent(MotionEvent motionEvent) {
+            if (swipeFriendly) {
+                return swipeTouch(motionEvent);
+            }
             float d = Main.I.d;
             if (thumbOnly) {
                 int a = motionEvent.getActionMasked();

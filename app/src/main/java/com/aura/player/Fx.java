@@ -641,7 +641,7 @@ final class Fx {
         lp.addView(list);
         body.addView(lp, com.aura.player.Y.lp(-1, -2, 8f));
         body.addView(Scr.note("Order in the native engine: normalisation gain, Graphic EQ, Parametric EQ, Convolution, stereo DSP, Saturation, Dynamic EQ, Compressor, true-peak limiter, volume. "
-                + "Lit blocks are active. Without the native engine (AudioTrack fallback) only the Parametric EQ and the classic Equalizer / DSP run."), com.aura.player.Y.lp(-1, -2, 8f));
+                + "Lit blocks are active. Without the native engine (AudioTrack fallback) only the Parametric EQ and the home-screen Equalizer / stereo DSP run. The home-screen Equalizer is a separate classic EQ and runs independently of the Graphic EQ."), com.aura.player.Y.lp(-1, -2, 8f));
 
         rebuild[0] = new Runnable() {
             @Override
@@ -655,8 +655,7 @@ final class Fx {
                         {"Spatial / crossfeed / stereo", "Crossfeed, width, balance, mono, swap, polarity"},
                         {"Dynamic EQ", dOn ? "on" : "off - 4 bands"},
                         {"Compressor", cOn ? String.format(Locale.US, "%.0f dB, %.1f:1", cThr, cRatio) : "off"},
-                        {"Limiter & saturation", (limOn ? "true-peak " + String.format(Locale.US, "%.1f", limCeil) + " dB" : "limiter off") + (sOn ? ", saturation on" : "")},
-                        {"Presets", "Graphic EQ presets (built-in and saved)"}};
+                        {"Limiter & saturation", (limOn ? "true-peak " + String.format(Locale.US, "%.1f", limCeil) + " dB" : "limiter off") + (sOn ? ", saturation on" : "")}};   // 10.2: the "Presets" row was removed (it opened the Graphic EQ again; presets stay inside the Graphic EQ screen)
                 for (int i_ = 0; i_ < rows.length; i_++) {
                     final int i = i_;
                     if (i > 0) {
@@ -666,7 +665,7 @@ final class Fx {
                         @Override
                         public void onClick(View v) {
                             View s = i == 0 ? geqScreen() : i == 1 ? Peq.screen() : i == 2 ? autoEqScreen() : i == 3 ? convScreen() : i == 4 ? Scr.dspScreen() : i == 5 ? dynEqScreen()
-                                    : i == 6 ? compScreen() : i == 7 ? limScreen() : geqScreen();
+                                    : i == 6 ? compScreen() : limScreen();
                             M.push(s);
                         }
                     }));
@@ -735,7 +734,7 @@ final class Fx {
                         geqOn = z;
                         changed();
                     }
-                }, "Runs in the native engine before the Parametric EQ. While it is on the classic 10-band Equalizer is skipped so nothing is processed twice."));
+                }, "Runs in the native engine before the Parametric EQ. Independent of the home-screen Equalizer: each has its own switch and settings."));
                 c0.addView(com.aura.player.Y.divider());
                 c0.addView(com.aura.player.Y.rowNav("Bands", mode + " bands (tap to change: 10 / 15 / 31)", new View.OnClickListener() {
                     @Override
@@ -780,6 +779,7 @@ final class Fx {
                     sl.min = -12f;
                     sl.max = 12f;
                     sl.step = 0.5f;
+                    sl.swipeFriendly = true;   // 10.2: a swipe that does not start on the thumb scrolls the BANDS row instead of moving the slider
                     sl.set(g[i]);
                     sl.cb = new Ui.VSlider.Cb() {
                         @Override
@@ -798,8 +798,10 @@ final class Fx {
                 }
                 HorizontalScrollView hs = new HorizontalScrollView(M);
                 hs.setHorizontalScrollBarEnabled(false);
+                hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
                 hs.addView(row);
                 cs.addView(hs, com.aura.player.Y.lp(-1, -2, 6f));
+                cs.addView(com.aura.player.Y.t("<  swipe left / right to reach all " + cnt + " bands  >  drag a handle up or down to set it, tap the track to jump", 9f, com.aura.player.Y.INK2, true), com.aura.player.Y.lp(-1, -2, 4f));
                 ps.addView(cs);
                 body.addView(ps, com.aura.player.Y.lp(-1, -2, 8f));
 

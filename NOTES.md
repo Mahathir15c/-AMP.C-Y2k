@@ -291,3 +291,10 @@ Items 2-4 are read from the code; none was reproduced on a device.
 - `Upd` is the Android layer: states, prefs (`upd_*`), dialog, Settings > About > App Updates, download to `getExternalFilesDir("updates")`, SHA-256 + package + versionCode + signing-certificate check, install through a `PackageInstaller` session (system confirmation screen; no FileProvider needed).
 - Release contract: stable (not draft / pre-release) release, body contains `versionCode: N`, asset `AMP.C-<ver>.apk` and `AMP.C-<ver>.apk.sha256`. See GITHUB_RELEASE_GUIDE.md.
 - Manifest adds INTERNET, ACCESS_NETWORK_STATE, REQUEST_INSTALL_PACKAGES. No signing material is part of the source.
+
+## 10.2 changes (EQ clean-up, scrollable GEQ bands, Back) — versionCode 46
+- `Scr.settings()` no longer lists Equalizer / Parametric EQ / DSP; it dispatches by row name (not index). `Scr.eq()` (classic 10-band EQ) is reached only from the Home screen ("Presets" button and the EQ button in Now Playing). `Scr.dspScreen()` and `Peq.screen()` are reached only from the DSP Studio tab.
+- `Engine.writeF`: the classic Java EQ is no longer skipped while the native Graphic EQ is on (supersedes the 10.0 note above). `Fx.geqNative` is kept but unused.
+- `Fx.studio()`: the "Presets" row (9th) was removed; presets remain in `Fx.geqScreen()` via `presetPanel`.
+- `Ui.VSlider.swipeFriendly` (new, used only by the GEQ bands): handle touch is reserved for the slider for the first 4 dp, then a horizontal move calls `requestDisallowInterceptTouchEvent(false)` so the HorizontalScrollView scrolls; touches off the handle never block scrolling; a tap jumps. `thumbOnly` (Peq) and the default mode are untouched.
+- `Main.registerBack()` registers one `OnBackInvokedCallback` in `build()` (was registered only while a screen was pushed); `onBackAction()`: pop -> Home tab -> double-press -> `moveTaskToBack`. Manifest: `android:enableOnBackInvokedCallback="true"`.

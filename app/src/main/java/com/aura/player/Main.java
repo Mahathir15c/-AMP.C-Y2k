@@ -1014,6 +1014,7 @@ public class Main extends Activity {
         });
         setContentView(this.root);
         show(tab);
+        registerBack();
     }
 
     /** Switches bottom-navigation tab. */
@@ -1053,18 +1054,45 @@ public class Main extends Activity {
             view.setAlpha(0.0f);
             view.animate().translationX(0.0f).alpha(1.0f).setDuration(180L).start();
         }
-        if (!this.backOn) {
+    }
+
+    /** 10.2: the system Back gesture / button is always handled here, so it can no longer leave the app from a tab or a sub-screen. Registered once in build(). */
+    void registerBack() {
+        if (this.backOn) {
+            return;
+        }
+        try {
+            this.bc = new OnBackInvokedCallback() {
+                @Override
+                public void onBackInvoked() {
+                    Main.this.onBackAction();
+                }
+            };
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this.bc);
             this.backOn = true;
-            try {
-                this.bc = new OnBackInvokedCallback() {
-                    @Override
-                    public void onBackInvoked() {
-                        Main.this.pop();
-                    }
-                };
-                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this.bc);
-            } catch (Throwable th) {
-            }
+        } catch (Throwable th) {
+        }
+    }
+
+    long backAt;
+
+    /** Back: close the top screen; else go to the Home tab; on Home ask once more, then minimise (playback keeps running) instead of closing the app. */
+    void onBackAction() {
+        if (!this.stack.isEmpty()) {
+            pop();
+            return;
+        }
+        if (tab != 0) {
+            show(0);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - this.backAt < 2000L) {
+            this.backAt = 0L;
+            moveTaskToBack(true);
+        } else {
+            this.backAt = now;
+            flash("PRESS BACK AGAIN TO MINIMISE");
         }
     }
 
@@ -1079,14 +1107,6 @@ public class Main extends Activity {
                 remove.animate().translationX(this.scrW * 0.2f).alpha(0.0f).setDuration(140L).withEndAction(new java.lang.Runnable() { @Override public void run() {
                     Main.this.ov.removeView(remove);
                 } }).start();
-            }
-            if (!this.stack.isEmpty() || !this.backOn) {
-                return;
-            }
-            this.backOn = false;
-            try {
-                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(this.bc);
-            } catch (Throwable th) {
             }
         }
     }

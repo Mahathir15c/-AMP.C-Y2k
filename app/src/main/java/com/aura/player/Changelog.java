@@ -22,6 +22,13 @@ final class Changelog {
     static final String[] NONE = {};
 
     static final Rel[] ALL = {
+        new Rel(46, "10.2",
+            new String[]{"Settings is shorter: Equalizer, Parametric EQ and DSP were removed from the list because they already exist elsewhere (DSP Studio has the Parametric EQ and the stereo DSP)",
+                "The home-screen Equalizer is now a separate classic 10-band EQ with its own switch and presets; the DSP Studio Graphic EQ is a separate effect and both can run at the same time",
+                "DSP Studio: the \"Presets\" row was removed (it opened the Graphic EQ again; presets are still inside the Graphic EQ screen)",
+                "Graphic EQ BANDS (dB): swipe left / right to reach every band (10, 15 or 31); slider size is unchanged"},
+            new String[]{"The Back button / gesture no longer closes the app: it closes the open screen, then returns to Home, and on Home asks for a second press before minimising (music keeps playing)",
+                "BANDS (dB) sliders could not be swiped sideways because each slider took every touch; a sideways swipe now scrolls, a vertical drag on a handle sets the gain, a tap on the track jumps"}),
         new Rel(45, "10.1",
             new String[]{"In-app updates from GitHub Releases: automatic check (delayed after start, at most twice a day), manual check in Settings > About > App Updates, Wi-Fi-only and auto-check switches",
                 "Update dialog in every theme: current / latest version, release date, notes, size, Update now / Later / Remind me later",

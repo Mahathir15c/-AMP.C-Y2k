@@ -711,7 +711,7 @@ public class Scr {
             runnable2.run();
         } }), layoutParams3);
         col2.addView(row4, Y.lp(-1, -2, 8.0f));
-        col2.addView(note("Need filters with frequency, gain and Q? Use Settings -> Parametric EQ."), Y.lp(-1, -2, 4.0f));
+        col2.addView(note("Need filters with frequency, gain and Q? Use DSP Studio -> Parametric EQ. This classic Equalizer is separate from the DSP Studio Graphic EQ."), Y.lp(-1, -2, 4.0f));
         col.addView(Y.scroll(col2), new LinearLayout.LayoutParams(-1, 0, 1.0f));
         return col;
     }
@@ -725,14 +725,16 @@ public class Scr {
         col2.setPadding(dp(8.0f), dp(8.0f), dp(8.0f), dp(10.0f));
         Ui.Panel panel = Y.panel(1, false);
         LinearLayout col3 = Y.col();
-        String[][] strArr = {new String[]{"Audio output & USB DAC", "Bit-perfect, volume, device capabilities"}, new String[]{"Equalizer", "10-band graphic, presets"}, new String[]{"Parametric EQ", "Visual filter editor, response graph, presets"}, new String[]{"DSP", "Preamp, balance, width, mono, swap, crossfeed, polarity"}, new String[]{"Playback", "Sleep timer, gapless, focus"}, new String[]{"Analysis & visualization", "FFT size, peak-hold, reference tolerance"}, new String[]{"Library", "Rescan, hidden tracks, history"}, new String[]{"Appearance & performance", "Theme, 3D effects, profiles, refresh rate, reduce motion"}, new String[]{"Diagnostics", "Live CPU, memory, underruns, DSP time"}, new String[]{"DXD & large WAV", "352.8 kHz – 1.536 MHz, RF64 / BW64 / Wave64, badge, rate cap"}, new String[]{"About", "Version and what is (not) included"}, new String[]{"DAC Control Center", "Live DAC status, requested vs actual output, real controls, USB descriptors"}};
+        // 10.2: Equalizer, Parametric EQ and DSP were removed from this list. The home-screen Equalizer is the only classic EQ; the Parametric EQ, the stereo DSP and the Graphic EQ live in the DSP Studio tab.
+        final String[][] strArr = {new String[]{"Audio output & USB DAC", "Bit-perfect, volume, device capabilities"}, new String[]{"Playback", "Sleep timer, gapless, focus"}, new String[]{"Analysis & visualization", "FFT size, peak-hold, reference tolerance"}, new String[]{"Library", "Rescan, hidden tracks, history"}, new String[]{"Appearance & performance", "Theme, 3D effects, profiles, refresh rate, reduce motion"}, new String[]{"Diagnostics", "Live CPU, memory, underruns, DSP time"}, new String[]{"DXD & large WAV", "352.8 kHz – 1.536 MHz, RF64 / BW64 / Wave64, badge, rate cap"}, new String[]{"About", "Version and what is (not) included"}, new String[]{"DAC Control Center", "Live DAC status, requested vs actual output, real controls, USB descriptors"}};
         for (int i_ = 0; i_ < strArr.length; i_++) {
             final int i = i_;
             if (i > 0) {
                 col3.addView(Y.divider());
             }
             col3.addView(Y.rowNav(strArr[i][0], strArr[i][1], new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view) {
-                M.push(i == 0 ? Scr.outScreen() : i == 1 ? Scr.eq() : i == 2 ? Peq.screen() : i == 3 ? Scr.dspScreen() : i == 4 ? Scr.playbackScreen() : i == 5 ? Scr.analysisScreen() : i == 6 ? Scr.libScreen() : i == 7 ? Scr.perfScreen() : i == 8 ? Scr.diagScreen() : i == 9 ? Dxd.settings() : i == 11 ? Dac.screen() : Scr.aboutScreen());
+                String name = strArr[i][0];
+                M.push(name.equals("Audio output & USB DAC") ? Scr.outScreen() : name.equals("Playback") ? Scr.playbackScreen() : name.equals("Analysis & visualization") ? Scr.analysisScreen() : name.equals("Library") ? Scr.libScreen() : name.equals("Appearance & performance") ? Scr.perfScreen() : name.equals("Diagnostics") ? Scr.diagScreen() : name.equals("DXD & large WAV") ? Dxd.settings() : name.equals("DAC Control Center") ? Dac.screen() : Scr.aboutScreen());
             } }));
         }
         panel.addView(col3);
@@ -896,7 +898,7 @@ public class Scr {
         }
     }
 
-    /** DSP screen (the Parametric EQ now lives in its own Settings entry, see Peq). */
+    /** Stereo DSP screen (preamp, balance, width, mono, swap, crossfeed, polarity). Since 10.2 it is opened only from the DSP Studio tab ("Spatial / crossfeed / stereo"); the Parametric EQ is Peq. */
     static View dspScreen() {
         final Main M = M();
         final Engine engine = M.e;

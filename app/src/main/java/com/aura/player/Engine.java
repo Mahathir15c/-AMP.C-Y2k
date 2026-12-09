@@ -1124,7 +1124,7 @@ public class Engine {
 
     /** DSP chain + output for interleaved float frames (shared by the MediaCodec and native-WAV paths). */
     void writeF(Out out, float[] fArr, int i3, long nanoTime) {
-        if (this.eqOn && !out.mix && !Fx.geqNative(out)) {   // 10.0: the native graphic EQ replaces the classic one while it is on
+        if (this.eqOn && !out.mix) {   // 10.2: the home-screen (classic) Equalizer is independent of the DSP Studio Graphic EQ; each has its own switch
             eqRun(out, fArr, i3);
         }
         if (!out.mix) {
