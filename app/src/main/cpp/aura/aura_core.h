@@ -116,6 +116,8 @@ public:
     }
 
     void resetState() { std::memset(z_, 0, sizeof(z_)); }
+    // 10.9 test hook (recovery self-test): fills the filter memory with v (NaN / a huge value) so the guard has something real to catch.
+    void poison(double v) { for (auto& a : z_) for (auto& b : a) for (double& x : b) x = v; }
 
     bool active() const { return cur_.on || cur_.lim; }
 

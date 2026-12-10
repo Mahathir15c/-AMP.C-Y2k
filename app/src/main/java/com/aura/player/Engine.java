@@ -59,6 +59,8 @@ public class Engine {
     public Runnable onChange;
     volatile boolean over;
     public volatile boolean paused;
+    /** 10.4: quality badge of the track that is playing ("" until the stream format is known). */
+    public volatile Qual.Tag qual = Qual.EMPTY;
     public volatile long posMs;
     public float pre;
     public int repeat;
@@ -250,6 +252,7 @@ public class Engine {
         this.c = context.getApplicationContext();
         this.am = (AudioManager) this.c.getSystemService("audio");
         Dac.watch(this.c, this.am, this);   // 9.6: DAC connect / disconnect log and re-negotiation
+        Drift.start();   // 10.9: clock-drift sampler and DSP guard event poller (static, survives theme changes)
     }
 
     /** 9.6: clears the bit-perfect mixer attributes Aura set for the DAC and re-opens the current stream. */
@@ -354,6 +357,9 @@ public class Engine {
                             return;
                         }
                         return;
+                    }
+                    if (i == -3) {
+                        return;   // 10.4: LOSS_TRANSIENT_CAN_DUCK - the system already lowers the volume; pausing here left the player stuck paused when the gain callback never came
                     }
                     if (i == -1) {
                         Engine.this.lost = false;
@@ -711,22 +717,28 @@ public class Engine {
                 this.paused = false;
                 this.over = false;
                 this.seekMs = -1L;
-                Out out = this.liveOut;
-                if (out != null) {
-                    try {
-                        out.at.pauseNow();
-                        out.at.flush();
-                    } catch (Exception e) {
-                    }
-                }
+                final Out out = this.liveOut;
                 final int i2 = this.gen + 1;
                 this.gen = i2;
                 this.durMs = this.list.get(i).dur;
                 this.posMs = 0L;
+                this.qual = Qual.EMPTY;
                 fire();
                 new Thread(new java.lang.Runnable() { @Override public void run() {
                     boolean z;
+                    // 10.4: silence + flush the old stream HERE, not on the UI thread. The UI thread used to wait for the audio
+                    // output (which can be busy closing or starting) and the whole app froze for seconds.
+                    if (out != null) {
+                        try {
+                            out.at.pauseNow();
+                            out.at.flush();
+                        } catch (Throwable e) {
+                        }
+                    }
                     synchronized (Engine.LOCK) {
+                        if (i2 != Engine.this.gen) {
+                            return;   // 10.4: a newer tap already replaced this request (fast skipping no longer queues stale starts)
+                        }
                         try {
                             z = Engine.this.decode(i, i2);
                         } catch (Throwable th) {
@@ -1133,6 +1145,9 @@ public class Engine {
         if (!out.mix && !out.nativePeq) {
             Px.run(fArr, i3, out.rate);
         }
+        if (!out.mix) {
+            Rec.javaGuard(out, fArr);   // 10.9: catches NaN / runaway values from the Java-side filters and recovers
+        }
         int length = fArr.length / i3;
         for (int i7 = 0; i7 < length; i7++) {
             float f = 0.0f;
@@ -1145,6 +1160,9 @@ public class Engine {
         this.dspMs = (this.dspMs * 0.9f) + (((System.nanoTime() - nanoTime) / 1000000.0f) * 0.1f);
         if (out.enc != 4) {
             int bytes2 = bytes(out.enc);
+            if (out.mix) {
+                Bpv.scan(out, fArr, bytes2);   // 10.9: bit-perfect verification, checks the float to integer step
+            }
             ByteBuffer order = ByteBuffer.allocate(fArr.length * bytes2).order(ByteOrder.LITTLE_ENDIAN);
             for (float f2 : fArr) {
                 if (bytes2 == 2) {
@@ -1254,6 +1272,7 @@ public class Engine {
             if (cur.dur <= 0) {
                 cur.dur = this.durMs;
             }
+            this.qual = Qual.of("WAV", w.rate, w.tag == 3 ? Math.min(w.bits, 32) : (w.validBits > 0 && w.validBits < w.bits ? w.validBits : w.bits));
             String path0 = this.path;
             int nl = path0.indexOf('\n');
             String rest = nl >= 0 ? path0.substring(nl) : "";
@@ -1425,6 +1444,7 @@ public class Engine {
             if (cur.dur <= 0) {
                 cur.dur = this.durMs;
             }
+            this.qual = Qual.dsd(d.rate);
             String path0 = this.path;
             int nl = path0.indexOf('\n');
             String rest = nl >= 0 ? path0.substring(nl) : "";
@@ -1540,6 +1560,19 @@ public class Engine {
         return z;
     }
 
+    /** 10.4: declared bit depth of a lossless file (FLAC / WAV header, else the decoder's own PCM encoding), 0 when unknown. */
+    int declaredBits(T t, Dec dec) {
+        int b = 0;
+        try {
+            b = Spec.declBits(this.c, t.u);
+        } catch (Throwable ignored) {
+        }
+        if (b <= 0 && dec != null && dec.src != null && dec.src.equals("RAW")) {
+            b = dec.pe == 21 ? 24 : dec.pe == 22 ? 32 : dec.pe == 3 ? 8 : dec.pe == 2 ? 16 : 0;
+        }
+        return b;
+    }
+
     boolean decodeCodec(int i, int gen) throws Exception {
         boolean z = false;
         T cur = this.list.get(i);
@@ -1597,6 +1630,9 @@ public class Engine {
                     dec.ch = outputFormat.getInteger("channel-count");
                     dec.pe = outputFormat.containsKey("pcm-encoding") ? outputFormat.getInteger("pcm-encoding") : 2;
                     dec.oc = dec.ch > 1 ? 2 : 1;
+                    if (gen == this.gen) {
+                        this.qual = Qual.of(dec.src, dec.rate, Qual.lossyName(dec.src) != null ? 0 : declaredBits(cur, dec));
+                    }
                     Out open;
                     if (out != null && out.rate == dec.rate && out.oc == dec.oc) {
                         open = out;

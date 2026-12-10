@@ -298,3 +298,19 @@ Items 2-4 are read from the code; none was reproduced on a device.
 - `Fx.studio()`: the "Presets" row (9th) was removed; presets remain in `Fx.geqScreen()` via `presetPanel`.
 - `Ui.VSlider.swipeFriendly` (new, used only by the GEQ bands): handle touch is reserved for the slider for the first 4 dp, then a horizontal move calls `requestDisallowInterceptTouchEvent(false)` so the HorizontalScrollView scrolls; touches off the handle never block scrolling; a tap jumps. `thumbOnly` (Peq) and the default mode are untouched.
 - `Main.registerBack()` registers one `OnBackInvokedCallback` in `build()` (was registered only while a screen was pushed); `onBackAction()`: pop -> Home tab -> double-press -> `moveTaskToBack`. Manifest: `android:enableOnBackInvokedCallback="true"`.
+
+## 10.3 changes (motion engine + per-theme glass) - versionCode 47
+New `Mo.java` (all animations, one on/off rule: `Ui.reduceMotion`). Hooks: `Main.show/push/pop/flash/refresh/build/dispatchTouchEvent/registerBack`,
+`Y.seg` (now a `Mo.Pill`), `Y.base` (dialog host `Mo.Frame` + pop-in), `Ui.Tog` (animated `pos`), `Gloss` (per-theme glass), `Pl.player`
+(`Mo.text`, `Mo.artPulse`), `Th.Cb` / `Scr` 3D switch (`Mo.themeFade`). Sources stay lambda-free (anonymous classes), as required by tools/build-without-gradle.sh.
+Press feedback is one touch observer (`Mo.track`) - it never consumes events. View tags 0x7f7f0a01 / 0x7f7f0a02 are used by Mo for art / tint state.
+
+## 10.9 changes (Audio Lab, spectrum analysis, DSP recovery, EQ sync) - versionCode 53 (source og27)
+- Native (additive): `aura_lab.h` (probe / guard counters, FNV-1a), `Core` probe (hash + memcmp of ring input vs device output, producer hash), guard after `postFloat` (NaN / runaway / DC, auto-recover, 3-in-5 s latch),
+  `resetState()` on DynEq / StereoDsp / Convolver, `Engine::timestamp`, JNI `nProbe*`, `nGuard*`, `nResetDsp`, `nTimestamp`, self-tests in `aura_labtest.h`. `tools/native-tests/test_lab.cpp` covers them. Bit-perfect still bypasses all DSP.
+- Java hooks into existing code (one line each): `Engine` constructor `Drift.start()`, `Engine.writeF` `Bpv.scan` (bit-perfect integer streams) and `Rec.javaGuard` (non bit-perfect), `Sink.Oboe.open` `Nat.nGuardConfig`,
+  `Dsp.Acc` creates `Adv` + `Integ.FileCheck` and feeds them in `add` / `finish`, `Spec.run` `Integ.prepare`, `Scr.analyze` third page `AdvUi.render`, `Dac.readUsb` keeps the raw descriptors, Fx overview row "Reset & recovery", DAC screen links.
+- New classes: `Lab` (hub + themed helpers: Verdict, Graph, page scaffold), `Bpv`, `Drift` (static monitor), `SigPath`, `Integ`, `Rec`, `DacDx`, `UsbDesc` (pure parser) + `UsbAn` (screen), `Adv` (pure engine) + `AdvUi`.
+- Inside `View` subclasses write `com.aura.player.Y` (plain `Y` resolves to `View.Y`).
+- EQ sync: `Scr.EQ_SYNC` + `eqBind / eqChanged / eqApply / eqReset`; Home EQ (`Pl`) and Equalizer screen both bind; every change goes through `eqApply` or calls `eqChanged`.
+- versionCode jumps 49 -> 53 (10.6 - 10.8 were not released from this line).

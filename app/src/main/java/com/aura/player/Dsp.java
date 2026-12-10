@@ -229,6 +229,9 @@ public class Dsp {
         final double[] avgPow = new double[2048];
         final double[] pkPow = new double[2048];
         final DL ceil = new DL();
+        /** 10.9: whole-file analyzers that share this decode (advanced spectrum and integrity check). */
+        final Adv adv;
+        final Integ.FileCheck chk;
 
         public Acc(int i, int i2, long j, boolean z) {
             this.rate = i;
@@ -239,6 +242,9 @@ public class Dsp {
             this.blk = i * 3;
             this.k = Dsp.kw(i);
             this.every = Math.max(4096L, (j - 4096) / 900);
+            this.adv = new Adv(i, i2, j);
+            this.chk = new Integ.FileCheck(i, i2);
+            Adv.cur = this.adv;
             for (int i3 = 0; i3 < 4096; i3++) {
                 this.hann[i3] = (float) (0.5d - (Math.cos((6.283185307179586d * i3) / 4095.0d) * 0.5d));
             }
@@ -264,6 +270,8 @@ public class Dsp {
         }
 
         public void add(float[] fArr, int i) {
+            this.adv.add(fArr, i);
+            this.chk.add(fArr, i);
             int min = Math.min(this.ch, 2);
             int i2 = 0;
             while (true) {
@@ -442,6 +450,10 @@ public class Dsp {
         }
 
         public Result finish() {
+            this.adv.finish();
+            Adv.last = this.adv;
+            this.chk.finish();
+            Integ.file = this.chk;
             int i;
             int i2;
             int i3;

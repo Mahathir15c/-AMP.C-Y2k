@@ -193,6 +193,7 @@ abstract class Sink {
             s.syncPeq(true);
             s.syncFx(true);
             Nat.nBitPerfect(s.h, strict);  // 9.5: a strict (bit-perfect) stream disables every sample-altering stage in the native core
+            Nat.nGuardConfig(s.h, Rec.auto());   // 10.9: automatic DSP recovery on / off
             return s;
         }
 
@@ -410,15 +411,16 @@ abstract class Sink {
         @Override
         void release() {
             epoch++;
+            long hh = 0;
             synchronized (lk) {
-                if (h != 0) {
-                    long hh = h;
-                    h = 0;
-                    try {
-                        Nat.nClose(hh);
-                    } finally {
-                        Nat.nDestroy(hh);
-                    }
+                hh = h;
+                h = 0;      // every other accessor now returns at once, so a slow native close can no longer freeze the UI thread
+            }
+            if (hh != 0) {
+                try {
+                    Nat.nClose(hh);
+                } finally {
+                    Nat.nDestroy(hh);
                 }
             }
         }

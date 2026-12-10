@@ -70,6 +70,22 @@ final class Upd {
     private static final java.util.List<Runnable> LISTENERS = new java.util.concurrent.CopyOnWriteArrayList<Runnable>();
     private static UpdNet.Cancel cancel = new UpdNet.Cancel();
     private static boolean shownThisRun, receiverOn;
+    private static long lastAuto;
+
+    /** 10.4: called from Main.onResume(); re-checks when the app comes back to the front after 10+ minutes. */
+    static void onResume() {
+        try {
+            if (!auto() || Main.I == null) {
+                return;
+            }
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (lastAuto != 0 && now - lastAuto > 10L * 60_000L) {
+                lastAuto = now;
+                check(false);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
     private static Dialog dlg;
 
     // ------------------------------------------------------------------ prefs
@@ -138,19 +154,31 @@ final class Upd {
     // ------------------------------------------------------------------ startup / schedule
     /** Called once from Main.init(): restores the cached result and schedules the delayed + periodic checks. */
     static void start() {
+        sp().edit().remove("upd_snooze_code").remove("upd_snooze_until").apply();   // 10.4: a snooze never survives a restart
         loadCache();
         if (state == IDLE) {
             state = newer ? AVAILABLE : (lastChecked() > 0 ? UP_TO_DATE : IDLE);
         }
+        // 10.4: an update known from the last check is offered again right away on every launch
         H.postDelayed(new Runnable() {
             @Override
             public void run() {
-                if (auto() && UpdLogic.shouldCheck(System.currentTimeMillis(), lastChecked(), INTERVAL_MS, sp().getLong("upd_backoff", 0))) {
+                if (auto() && newer && !shownThisRun) {
+                    showDialog();
+                }
+            }
+        }, 1800L);
+        // 10.4: ask GitHub on every launch (a few seconds after start, never during the first frames); ETag makes this a cheap 304 when nothing changed
+        H.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (auto()) {
+                    lastAuto = android.os.SystemClock.elapsedRealtime();
                     check(false);
                 }
-                H.postDelayed(this, 6L * 3600_000L);   // re-evaluated every 6 h while the app process lives
+                H.postDelayed(this, 3L * 3600_000L);   // and every 3 h while the app process lives
             }
-        }, 10_000L);
+        }, 3000L);
     }
 
     private static void loadCache() {
@@ -260,7 +288,7 @@ final class Upd {
                             } catch (Exception ignored) {
                             }
                         }
-                        sum = UpdLogic.expectedSha256(nr, a, txt);
+                        sum = UpdLogic.expectedSha256(nr, a, txt, ca != null && UpdLogic.norm(ca.name).startsWith(UpdLogic.norm(a.name)));
                     }
                     sp().edit().putString("upd_json", r.body).putString("upd_etag", r.etag).putString("upd_sha", sum)
                             .putLong("upd_last", now).putLong("upd_backoff", 0).apply();
@@ -285,6 +313,7 @@ final class Upd {
             set(state == DOWNLOADED ? DOWNLOADED : AVAILABLE, null);
             final long code = rel.versionCode;
             boolean snoozed = sp().getLong("upd_snooze_code", -1) == code && System.currentTimeMillis() < sp().getLong("upd_snooze_until", 0);
+            // 10.4: "Remind me later" only silences the re-checks of the running app; the next launch asks again
             if (manual || (!snoozed && !shownThisRun)) {
                 H.post(new Runnable() {
                     @Override
@@ -761,7 +790,7 @@ final class Upd {
                     public void onClick(View v) {
                         sp().edit().putLong("upd_snooze_code", rel.versionCode).putLong("upd_snooze_until", System.currentTimeMillis() + SNOOZE_MS).apply();
                         dlg.dismiss();
-                        Main.I.flash("WILL REMIND YOU TOMORROW");
+                        Main.I.flash("WILL REMIND YOU NEXT TIME");
                     }
                 }));
                 body.addView(later, Y.lp(-1, -2, 6.0f));

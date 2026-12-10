@@ -230,31 +230,39 @@ public class Y {
         return row;
     }
 
-    /** Segmented control. */
+    /** Segmented control. 10.3: the selected item sits on a glossy pill that slides to the tapped item (Mo.Pill). */
     public static LinearLayout seg(String[] strArr, int i, final IntCb intCb) {
-        LinearLayout row = row();
+        final Mo.Pill row = new Mo.Pill(cx());
+        row.setGravity(16);
         dark(row, 10.0f);
         row.setPadding(dp(3.0f), dp(3.0f), dp(3.0f), dp(3.0f));
+        row.setPillDrawable(gd(new int[]{G1, G2, G3}, 8.0f, GD, true));
         final TextView[] textViewArr = new TextView[strArr.length];
         for (int i2 = 0; i2 < strArr.length; i2++) {
             final int k = i2;
             textViewArr[k] = t(strArr[k], 13.0f, k == i ? INK : LF, true);
             textViewArr[k].setGravity(17);
             textViewArr[k].setPadding(dp(6.0f), dp(8.0f), dp(6.0f), dp(8.0f));
-            if (k == i) {
-                green(textViewArr[k], 8.0f);
-            }
             textViewArr[k].setOnClickListener(new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view) {
+                boolean changed = row.selected() != k;
                 for (int i3 = 0; i3 < textViewArr.length; i3++) {
-                    textViewArr[i3].setBackground(null);
-                    Th.tc(textViewArr[i3], Y.LF);
+                    if (i3 != k && i3 == row.selected()) {
+                        Mo.tint(textViewArr[i3], Th.m(Y.INK), Th.m(Y.LF));
+                    } else if (i3 != k) {
+                        Mo.tint(textViewArr[i3], Th.m(Y.LF), Th.m(Y.LF));
+                    }
                 }
-                Y.green(textViewArr[k], 8.0f);
-                Th.tc(textViewArr[k], Y.INK);
+                if (changed) {
+                    Mo.tint(textViewArr[k], Th.m(Y.LF), Th.m(Y.INK));
+                } else {
+                    Mo.tint(textViewArr[k], Th.m(Y.INK), Th.m(Y.INK));
+                }
+                row.select(k, true);
                 intCb.on(k);
             } });
             row.addView(textViewArr[k], new LinearLayout.LayoutParams(0, -2, 1.0f));
         }
+        row.select(i, false);
         return row;
     }
 
@@ -369,7 +377,13 @@ public class Y {
         col.addView(line);
         col.addView(view, lp(-1, -2, 10.0f));
         panel.addView(col);
-        dialog.setContentView(panel);
+        Mo.Frame host = new Mo.Frame(cx());
+        host.addView(panel, new android.widget.FrameLayout.LayoutParams(-1, -2));
+        dialog.setContentView(host);
+        final View dlgBody = panel;
+        dialog.setOnShowListener(new android.content.DialogInterface.OnShowListener() { @Override public void onShow(android.content.DialogInterface di) {
+            Mo.dialogIn(dlgBody);
+        } });
         dialog.getWindow().setBackgroundDrawable(new ColorDrawable(0));
         dialog.getWindow().setLayout(Math.max(dp(240.0f),
                 Math.min(Main.I.scrW - dp(32.0f), dp(360.0f))), -2);

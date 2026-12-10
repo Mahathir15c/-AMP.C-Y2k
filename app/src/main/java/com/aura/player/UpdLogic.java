@@ -253,7 +253,7 @@ final class UpdLogic {
             if (!n.endsWith(".apk")) {
                 continue;
             }
-            if (n.startsWith("amp.c-")) {
+            if (n.startsWith("amp.c-") || n.startsWith("amp_c-")) {
                 return a;
             }
             if (any == null) {
@@ -264,12 +264,22 @@ final class UpdLogic {
     }
 
     /** Name of the sidecar checksum asset for an APK ("AMP.C-10_1.apk.sha256"), or an "SHA256SUMS" style file. */
+    /** 10.4: file names with every run of non-alphanumerics folded to "_" (GitHub / phones turn "AMP.C-10_3.apk.sha256" into "AMP_C-10_3_apk.sha256"). */
+    static String norm(String s) {
+        return (s == null ? "" : s).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_");
+    }
+
     static Asset pickChecksumAsset(Release r, Asset apk) {
         Asset sums = null;
+        String an = norm(apk.name);
         for (Asset a : r.assets) {
             String n = a.name.toLowerCase(Locale.ROOT);
             if (n.equals(apk.name.toLowerCase(Locale.ROOT) + ".sha256") || n.equals(apk.name.toLowerCase(Locale.ROOT) + ".sha256sum")) {
                 return a;
+            }
+            String nn = norm(a.name);
+            if (nn.equals(an + "_sha256") || nn.equals(an + "_sha256sum") || nn.equals(an + "_sha_256")) {
+                return a;   // 10.4: renamed sidecar
             }
             if (n.equals("sha256sums") || n.equals("sha256sums.txt") || n.equals("checksums.txt")) {
                 sums = a;
@@ -285,6 +295,11 @@ final class UpdLogic {
      * the asset's own GitHub "digest" ("sha256:hex"), a "SHA-256: hex" line in the release notes. Null when none is published.
      */
     static String expectedSha256(Release r, Asset apk, String checksumAssetText) {
+        return expectedSha256(r, apk, checksumAssetText, false);
+    }
+
+    /** @param sidecar true when the text comes from this APK's own "<apk>.sha256" file (10.4: then one hash line is trusted even if the file name inside was renamed). */
+    static String expectedSha256(Release r, Asset apk, String checksumAssetText, boolean sidecar) {
         if (checksumAssetText != null) {
             String single = null;
             int lines = 0;
@@ -300,8 +315,10 @@ final class UpdLogic {
                     String rest = (t.substring(0, m.start()) + t.substring(m.end())).replace("*", "").trim();
                     if (rest.isEmpty()) {
                         single = hex;
-                    } else if (rest.equals(apk.name) || rest.endsWith("/" + apk.name)) {
+                    } else if (rest.equals(apk.name) || rest.endsWith("/" + apk.name) || norm(rest).equals(norm(apk.name))) {
                         return hex;
+                    } else if (sidecar && lines == 1) {
+                        single = hex;   // 10.4: one hash line whose file name was renamed; the hash is still checked against the downloaded file
                     }
                 }
             }

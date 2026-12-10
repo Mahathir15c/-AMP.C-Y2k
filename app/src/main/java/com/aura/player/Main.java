@@ -35,6 +35,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.window.BackEvent;
+import android.window.OnBackAnimationCallback;
 import android.window.OnBackInvokedCallback;
 import com.aura.player.Engine;
 import com.aura.player.Ui;
@@ -448,6 +450,7 @@ public class Main extends Activity {
         Ui.fftN = this.sp.getInt("fft", 2048);
         Ui.peakHold = this.sp.getBoolean("ph", true);
         Ui.reduceMotion = this.sp.getBoolean("rm", false);
+        Hp.enabled = this.sp.getBoolean("haptic", true);
         sortM = this.sp.getInt("sort", 0);
         applyPerf();
         load(this.fav, "fav");
@@ -512,6 +515,7 @@ public class Main extends Activity {
             scan();
         }
         showWhatsNew62();
+        Upd.onResume();
     }
 
     @Override
@@ -923,6 +927,13 @@ public class Main extends Activity {
         return imageView;
     }
 
+    /** 10.3: observes every touch (never consumes it) to give all tappable views the same press-dip + spring release. */
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        Mo.track(this.root, ev);
+        return super.dispatchTouchEvent(ev);
+    }
+
     /** Builds the root layout, mini player and bottom navigation. */
     void build() {
         this.root = new FrameLayout(this);
@@ -974,8 +985,11 @@ public class Main extends Activity {
         LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(-1, -2);
         layoutParams.setMargins(Y.dp(8.0f), Y.dp(4.0f), Y.dp(8.0f), 0);
         this.shell.addView(this.mini, layoutParams);
-        this.nav = Y.row();
+        Mo.Pill navPill = new Mo.Pill(this);
+        navPill.setGravity(16);
+        this.nav = navPill;
         Y.silver(this.nav, 0.0f);
+        navPill.setPillDrawable(Y.gd(new int[]{Y.G1, Y.G2, Y.G3}, 10.0f, Y.GD, true));
         this.nav.setPadding(Y.dp(6.0f), Y.dp(5.0f), Y.dp(6.0f), Y.dp(5.0f));
         String[] strArr = {"Home", "Library", "Analyze", "DSP", "Settings"};
         String[] strArr2 = {"ic_home", "ic_lib", "ic_wave", "ic_sliders", "ic_gear"};
@@ -1015,44 +1029,65 @@ public class Main extends Activity {
         setContentView(this.root);
         show(tab);
         registerBack();
+        if (Mo.themeFade) {
+            Mo.themeFade = false;
+            Mo.reveal(this.root);
+        }
     }
 
-    /** Switches bottom-navigation tab. */
-    public void show(int i) {
-        boolean z = i != tab;
-        tab = i;
-        int i2 = 0;
-        while (i2 < 5) {
-            this.pages[i2].setVisibility(i2 == i ? 0 : 8);
-            Th.tc(this.navT[i2], Y.INK);
-            if (i2 == i) {
-                Y.green((View) this.navI[i2].getParent(), 10.0f);
-            } else {
-                ((View) this.navI[i2].getParent()).setBackground(null);
+    /** Final state of the tab pages: only the current one is visible and every page is back at rest (no offset, full alpha). */
+    void settlePages() {
+        for (int i = 0; i < 5; i++) {
+            View v = this.pages[i];
+            if (i == tab) {
+                v.setVisibility(0);
+                continue;
             }
-            i2++;
+            v.animate().cancel();
+            v.setVisibility(8);
+            v.setTranslationX(0.0f);
+            v.setAlpha(1.0f);
         }
-        if (z && !Ui.reduceMotion) {
-            View view = this.pages[i];
-            view.setAlpha(0.0f);
-            view.animate().alpha(1.0f).setDuration(160L).start();
+    }
+
+    /** Switches bottom-navigation tab. 10.3: pages slide in the direction of the tab order, the nav pill slides to the new tab. */
+    public void show(int i) {
+        final int from = tab;
+        boolean z = i != from;
+        tab = i;
+        boolean anim = z && !Ui.reduceMotion;
+        for (int i2 = 0; i2 < 5; i2++) {
+            Th.tc(this.navT[i2], Y.INK);
+            Mo.iconPop(this.navI[i2], i2 == i && !Ui.reduceMotion);
+        }
+        ((Mo.Pill) this.nav).select(i, anim);
+        if (anim) {
+            Mo.swapPages(this.pages[from], this.pages[i], i > from ? 1 : -1, this.scrW, new java.lang.Runnable() { @Override public void run() {
+                Main.this.settlePages();
+            } });
+            for (int i3 = 0; i3 < 5; i3++) {
+                if (i3 != from && i3 != i) {
+                    this.pages[i3].setVisibility(8);
+                }
+            }
+        } else {
+            settlePages();
         }
         while (!this.stack.isEmpty()) {
             pop();
         }
     }
 
-    /** Pushes a screen onto the back stack. */
+    /** Pushes a screen onto the back stack. 10.3: iOS-style slide over, the screen below moves back a little (parallax). */
     public void push(View view) {
         Y.silver(view, 0.0f);
         view.setBackground(Y.g(new int[]{Y.S2, -7432044}, 0.0f, 0));
         view.setClickable(true);
+        View under = this.stack.isEmpty() ? this.shell : this.stack.get(this.stack.size() - 1);
         this.ov.addView(view, new FrameLayout.LayoutParams(-1, -1));
         this.stack.add(view);
         if (!Ui.reduceMotion) {
-            view.setTranslationX(this.scrW * 0.2f);
-            view.setAlpha(0.0f);
-            view.animate().translationX(0.0f).alpha(1.0f).setDuration(180L).start();
+            Mo.pushIn(view, under, this.scrW);
         }
     }
 
@@ -1062,9 +1097,25 @@ public class Main extends Activity {
             return;
         }
         try {
-            this.bc = new OnBackInvokedCallback() {
+            this.bc = new OnBackAnimationCallback() {
+                @Override
+                public void onBackStarted(BackEvent backEvent) {
+                    Main.this.backStart();
+                }
+
+                @Override
+                public void onBackProgressed(BackEvent backEvent) {
+                    Main.this.backProgress(backEvent.getProgress());
+                }
+
+                @Override
+                public void onBackCancelled() {
+                    Main.this.backCancel();
+                }
+
                 @Override
                 public void onBackInvoked() {
+                    Main.this.bkView = null;
                     Main.this.onBackAction();
                 }
             };
@@ -1072,6 +1123,43 @@ public class Main extends Activity {
             this.backOn = true;
         } catch (Throwable th) {
         }
+    }
+
+    /** 10.3 predictive back: while the Back gesture is dragged, the top screen follows the finger and the screen below slides back in. */
+    View bkView;
+    View bkUnder;
+
+    void backStart() {
+        this.bkView = null;
+        this.bkUnder = null;
+        if (this.stack.isEmpty() || Ui.reduceMotion) {
+            return;
+        }
+        this.bkView = this.stack.get(this.stack.size() - 1);
+        this.bkUnder = this.stack.size() > 1 ? this.stack.get(this.stack.size() - 2) : this.shell;
+        this.bkView.animate().cancel();
+        this.bkUnder.animate().cancel();
+    }
+
+    void backProgress(float p) {
+        if (this.bkView == null || this.bkUnder == null) {
+            return;
+        }
+        float e = Math.max(0.0f, Math.min(1.0f, p));
+        this.bkView.setTranslationX(e * this.scrW * 0.55f);
+        this.bkUnder.setTranslationX(-Mo.parallax(this.scrW) * (1.0f - e));
+    }
+
+    void backCancel() {
+        View v = this.bkView;
+        View u = this.bkUnder;
+        this.bkView = null;
+        this.bkUnder = null;
+        if (v == null || u == null) {
+            return;
+        }
+        v.animate().translationX(0.0f).setStartDelay(0L).setDuration(Mo.d(260L)).setInterpolator(Mo.OUT).start();
+        u.animate().translationX(-Mo.parallax(this.scrW)).setStartDelay(0L).setDuration(Mo.d(260L)).setInterpolator(Mo.OUT).start();
     }
 
     long backAt;
@@ -1096,17 +1184,19 @@ public class Main extends Activity {
         }
     }
 
-    /** Pops the back stack. */
+    /** Pops the back stack. 10.3: the screen slides out to the right and the one below returns. */
     public void pop() {
         if (!this.stack.isEmpty()) {
             final View remove = this.stack.remove(this.stack.size() - 1);
             hideKb();
+            View under = this.stack.isEmpty() ? this.shell : this.stack.get(this.stack.size() - 1);
             if (Ui.reduceMotion) {
+                remove.animate().cancel();
                 this.ov.removeView(remove);
+                under.animate().cancel();
+                under.setTranslationX(0.0f);
             } else {
-                remove.animate().translationX(this.scrW * 0.2f).alpha(0.0f).setDuration(140L).withEndAction(new java.lang.Runnable() { @Override public void run() {
-                    Main.this.ov.removeView(remove);
-                } }).start();
+                Mo.popOut(remove, under, this.ov, this.scrW);
             }
         }
     }
@@ -1118,12 +1208,31 @@ public class Main extends Activity {
         }
     }
 
-    /** Shows a short toast-like message. */
+    int flashSeq;
+
+    /** Shows a short toast-like message. 10.3: it rises in with a soft scale and floats away. */
     public void flash(String str) {
         this.flashV.setText(str);
+        final int my = ++this.flashSeq;
         this.flashV.animate().cancel();
-        this.flashV.setAlpha(1.0f);
-        this.flashV.animate().alpha(0.0f).setStartDelay(1100L).setDuration(400L).start();
+        if (Ui.reduceMotion) {
+            this.flashV.setAlpha(1.0f);
+            this.flashV.setTranslationY(0.0f);
+            this.flashV.setScaleX(1.0f);
+            this.flashV.setScaleY(1.0f);
+            this.flashV.animate().alpha(0.0f).setStartDelay(1100L).setDuration(400L).start();
+            return;
+        }
+        this.flashV.setAlpha(0.0f);
+        this.flashV.setTranslationY(Y.dp(14.0f));
+        this.flashV.setScaleX(0.94f);
+        this.flashV.setScaleY(0.94f);
+        this.flashV.animate().alpha(1.0f).translationY(0.0f).scaleX(1.0f).scaleY(1.0f).setStartDelay(0L).setDuration(Mo.d(260L)).setInterpolator(Mo.OUT).start();
+        this.flashV.postDelayed(new java.lang.Runnable() { @Override public void run() {
+            if (Main.this.flashSeq == my) {
+                Main.this.flashV.animate().alpha(0.0f).translationY(-Y.dp(6.0f)).setStartDelay(0L).setDuration(Mo.d(340L)).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+            }
+        } }, 1350L);
     }
 
     /** Updates mini player and bound screens. */
@@ -1134,9 +1243,13 @@ public class Main extends Activity {
             this.miniPlay.setImageResource(rid(str));
         }
         if (cur != null) {
+            boolean miniWasHidden = this.mini.getVisibility() != 0;
             this.mini.setVisibility(0);
-            this.miniT.setText(cur.title);
-            this.miniA.setText(cur.artist);
+            if (miniWasHidden) {
+                Mo.rise(this.mini, 24.0f, 380L);
+            }
+            Mo.text(this.miniT, cur.title);
+            Mo.text(this.miniA, cur.artist);
             setArt(this.miniArt, cur, 160);
         } else if (this.mini != null) {
             this.mini.setVisibility(8);

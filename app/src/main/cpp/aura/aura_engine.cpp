@@ -185,6 +185,16 @@ int Engine::xruns() {
     return v ? v.value() : 0;
 }
 
+void Engine::timestamp(int64_t* out) {
+    for (int i = 0; i < 5; i++) out[i] = 0;
+    std::unique_lock<std::mutex> g(ctl_, std::try_to_lock);
+    if (!g.owns_lock() || !stream_) { out[0] = -1; return; }
+    auto ts = stream_->getTimestamp(CLOCK_MONOTONIC);
+    if (!ts) { out[0] = (int64_t)ts.error(); } else { out[1] = ts.value().position; out[2] = ts.value().timestamp; }
+    out[3] = stream_->getFramesWritten();
+    out[4] = stream_->getFramesRead();
+}
+
 std::string Engine::info() {
     std::lock_guard<std::mutex> g(ctl_);
     std::ostringstream o;

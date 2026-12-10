@@ -36,6 +36,8 @@ public:
     bool disconnected() const { return disconnected_.load(); }
     bool isOpen() const { return stream_ != nullptr; }
     int xruns();
+    // 10.9: {status (0 ok, -1 not available, else oboe::Result), framePosition, monotonic nanos, framesWritten, framesRead}; never blocks
+    void timestamp(int64_t* out5);
 
     static constexpr int ERR_NOT_OPEN = 1001;
     static constexpr int ERR_MISMATCH = 1002;

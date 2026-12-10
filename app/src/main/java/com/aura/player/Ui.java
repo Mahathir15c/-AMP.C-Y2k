@@ -74,29 +74,66 @@ public class Ui {
         }
     }
 
-    /** On/off toggle switch. */
+    /** On/off toggle switch. 10.3: the knob slides and the track colour cross-fades (spring); Reduce motion switches it instantly. */
     public static class Tog extends View {
         final com.aura.player.Y.BoolCb cb;
         boolean on;
         final Paint p;
+        /** 0 = off, 1 = on; animated. */
+        float pos;
+        android.animation.ValueAnimator va;
 
         public Tog(Context context, boolean z, com.aura.player.Y.BoolCb boolCb) {
             super(context);
             this.p = new Paint(1);
             this.on = z;
+            this.pos = z ? 1.0f : 0.0f;
             this.cb = boolCb;
             setOnClickListener(new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view) {
                 Tog.this.on = !Tog.this.on;
-                Tog.this.invalidate();
+                Hp.toggle(Tog.this, Tog.this.on);
+                Tog.this.moveTo(Tog.this.on ? 1.0f : 0.0f, true);
                 if (Tog.this.cb != null) {
                     Tog.this.cb.on(Tog.this.on);
                 }
             } });
         }
 
+        void moveTo(final float target, boolean anim) {
+            if (this.va != null) {
+                this.va.cancel();
+                this.va = null;
+            }
+            if (!anim || !Mo.on()) {
+                this.pos = target;
+                invalidate();
+                return;
+            }
+            final float from = this.pos;
+            android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(0.0f, 1.0f);
+            a.setDuration(Mo.d(320L));
+            a.setInterpolator(new android.view.animation.OvershootInterpolator(1.5f));
+            a.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() { @Override public void onAnimationUpdate(android.animation.ValueAnimator an) {
+                float f = ((Float) an.getAnimatedValue()).floatValue();
+                Tog.this.pos = from + (target - from) * f;
+                Tog.this.invalidate();
+            } });
+            this.va = a;
+            a.start();
+        }
+
         public void setOn(boolean z) {
             this.on = z;
-            invalidate();
+            moveTo(z ? 1.0f : 0.0f, false);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (this.va != null) {
+                this.va.cancel();
+                this.va = null;
+            }
+            super.onDetachedFromWindow();
         }
 
         @Override
@@ -106,7 +143,6 @@ public class Ui {
 
         @Override
         protected void onDraw(Canvas canvas) {
-            int[] iArr;
             float width = getWidth();
             float height = getHeight();
             float f = height / 2.0f;
@@ -114,13 +150,12 @@ public class Ui {
             RectF rectF = new RectF(f2, f2, width - f2, height - f2);
             this.p.setStyle(Paint.Style.FILL);
             Paint paint = this.p;
-            if (this.on) {
-                iArr = new int[]{-6561686, -12611798};
-                Th.ma(iArr);
-            } else {
-                iArr = new int[]{-14999522, -12959426};
-                Th.ma(iArr);
-            }
+            int[] onC = {-6561686, -12611798};
+            Th.ma(onC);
+            int[] offC = {-14999522, -12959426};
+            Th.ma(offC);
+            float t = Math.max(0.0f, Math.min(1.0f, this.pos));
+            int[] iArr = {Mo.mix(offC[0], onC[0], t), Mo.mix(offC[1], onC[1], t)};
             paint.setShader(Th.gs(0.0f, 0.0f, 0.0f, height, iArr));
             canvas.drawRoundRect(rectF, f, f, this.p);
             this.p.setShader(null);
@@ -128,7 +163,7 @@ public class Ui {
             this.p.setStrokeWidth(f2);
             Th.pc(this.p, -16048376);
             canvas.drawRoundRect(rectF, f, f, this.p);
-            float f3 = this.on ? width - f : f;
+            float f3 = f + ((width - (2.0f * f)) * this.pos);
             this.p.setStyle(Paint.Style.FILL);
             this.p.setShader(Th.gs(0.0f, 0.0f, 0.0f, height, new int[]{Th.ms(com.aura.player.Y.S1), Th.ms(com.aura.player.Y.S3)}));
             canvas.drawCircle(f3, height / 2.0f, f - (3.0f * f2), this.p);
@@ -222,7 +257,11 @@ public class Ui {
         void sfApply(float y) {
             float f = 12.0f * Main.I.d;
             float v = 1.0f - ((y - f) / (getHeight() - (f * 2.0f)));
+            float before = this.val;
             set(Math.round(((v * (this.max - this.min)) + this.min) / this.step) * this.step);
+            if (this.val != before) {
+                Hp.tick(this);
+            }
             if (this.cb != null) {
                 this.cb.v(this.val, true);
             }

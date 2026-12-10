@@ -1032,6 +1032,51 @@ public class Pl {
     }
 
     /** Now Playing screen. */
+    /** 10.4: paints the quality badge (colour by class, dark glass behind so it reads on any cover). */
+    static void applyBadge(TextView b, Qual.Tag t) {
+        if (t == null || t.kind == Qual.NONE || t.text.length() == 0) {
+            if (b.getVisibility() != 8) {
+                b.setVisibility(8);
+            }
+            return;
+        }
+        int col;
+        switch (t.kind) {
+            case Qual.LOSSY:
+                col = 0xFFFFB74D;
+                break;
+            case Qual.CD:
+                col = 0xFF69F0AE;
+                break;
+            case Qual.BIT24:
+                col = 0xFF4DD0E1;
+                break;
+            case Qual.HIRES:
+                col = 0xFFFFD54F;
+                break;
+            case Qual.DSD:
+                col = 0xFFCE93D8;
+                break;
+            default:
+                col = 0xFFCFD8DC;
+        }
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(0xE6101410);
+        g.setCornerRadius(dp(7.0f));
+        g.setStroke(Math.max(1, dp(1.0f)), col);
+        b.setBackground(g);
+        b.setTextColor(col);
+        boolean fresh = !t.text.contentEquals(b.getText()) || b.getVisibility() != 0;
+        b.setText(t.text);
+        b.setVisibility(0);
+        if (fresh && Mo.on()) {
+            b.setAlpha(0.0f);
+            b.animate().alpha(1.0f).setDuration(Mo.d(220L)).start();
+        } else {
+            b.setAlpha(1.0f);
+        }
+    }
+
     static View player() {
         final Main M = M();
         final Engine engine = M.e;
@@ -1047,7 +1092,21 @@ public class Pl {
         Ui.Panel panel = Y.panel(0, true);
         panel.setPadding(dp(14.0f), dp(14.0f), dp(14.0f), dp(14.0f));
         final ImageView artView = M.artView(0, 10.0f);
-        panel.addView(artView, new FrameLayout.LayoutParams(min, min, 17));
+        // 10.4: quality badge in the top-right corner of the cover; the holder keeps it still while the cover grows / shrinks
+        FrameLayout artHolder = new FrameLayout(M);
+        artHolder.setClipChildren(false);
+        artHolder.addView(artView, new FrameLayout.LayoutParams(-1, -1));
+        final TextView badge = new TextView(M);
+        badge.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+        badge.setTextSize(11.0f);
+        badge.setSingleLine(true);
+        badge.setLetterSpacing(0.04f);
+        badge.setPadding(dp(8.0f), dp(3.0f), dp(8.0f), dp(3.0f));
+        badge.setVisibility(8);
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-2, -2, 8388661);
+        blp.setMargins(0, dp(8.0f), dp(8.0f), 0);
+        artHolder.addView(badge, blp);
+        panel.addView(artHolder, new FrameLayout.LayoutParams(min, min, 17));
         col2.addView(panel, new LinearLayout.LayoutParams(-1, -2));
         Ui.Panel panel2 = Y.panel(2, false);
         LinearLayout col3 = Y.col();
@@ -1067,20 +1126,30 @@ public class Pl {
         Y.styleSeek(seekBar);
         final SmoothSeek smooth = new SmoothSeek(M, engine, seekBar);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            int lastSec = -1;
+
             @Override
             public void onProgressChanged(SeekBar seekBar2, int i, boolean z) {
                 if (z) {
                     smooth.scrub(i);   // 9.7: both time labels follow the finger while scrubbing
+                    int sec = (int) (((long) i * Math.max(1L, engine.durMs)) / Math.max(1, seekBar2.getMax()) / 5000L);   // one tick per 5 s of music passed
+                    if (sec != lastSec) {
+                        lastSec = sec;
+                        Hp.tick(seekBar2);
+                    }
                 }
             }
 
             @Override
             public void onStartTrackingTouch(SeekBar seekBar2) {
+                lastSec = -1;
+                Hp.tap(seekBar2);
                 smooth.startScrub();
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar seekBar2) {
+                Hp.release(seekBar2);
                 smooth.endScrub(seekBar2.getProgress());
             }
         });
@@ -1107,6 +1176,7 @@ public class Pl {
             engine.prev();
         } });
         final ImageView ibtn2 = Y.ibtn("ic_play", 74, new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view) {
+            Hp.confirm(view);
             engine.toggle();
         } });
         Y.green(ibtn2, 37.0f);
@@ -1166,6 +1236,9 @@ public class Pl {
             int i2 = i;
             if (i2 >= length) {
                 col2.addView(row3, Y.lp(-1, -2, 10.0f));
+                // 10.5: lyrics from the file's metadata (hidden when the track has none)
+                final LyrUi.Box lyrics = new LyrUi.Box(M, engine);
+                col2.addView(lyrics.view(), Y.lp(-1, -2, 10.0f));
                 col2.addView(Y.rowSlider("Software volume (bypassed in bit-perfect mode)", new String[]{"%", "0"}, 100, (int) (engine.vol * 100.0f), new Scr.SoftVolumeCb(engine, M)), Y.lp(-1, -2, 8.0f));
                 final Ui.Viz viz = new Ui.Viz(M, engine);
                 col2.addView(viz, Y.lp(-1, dp(66.0f), 12.0f));
@@ -1198,9 +1271,12 @@ public class Pl {
                     int i3 = Y.GD;
                     int i4 = Y.INK;
                     Engine.T cur = engine.cur();
-                    line.setText(cur == null ? "NOTHING PLAYING" : cur.title);
-                    line2.setText(cur == null ? "" : cur.artist);
-                    line3.setText((cur == null || cur.album.length() == 0) ? "" : cur.album);
+                    Mo.text(line, cur == null ? "NOTHING PLAYING" : cur.title);
+                    Mo.text(line2, cur == null ? "" : cur.artist);
+                    Mo.text(line3, (cur == null || cur.album.length() == 0) ? "" : cur.album);
+                    Mo.artPulse(artView, cur != null && !engine.paused);
+                    Pl.applyBadge(badge, cur == null ? Qual.EMPTY : engine.qual);
+                    lyrics.bind(cur);
                     line3.setVisibility(line3.getText().length() > 0 ? 0 : 8);
                     if (cur != null) {
                         M.setArt(artView, cur, 800);
@@ -1342,15 +1418,17 @@ public class Pl {
         row3.addView(Y.t("EQUALIZER", 12.0f, Y.LF, true), new LinearLayout.LayoutParams(0, -2, 1.0f));
         final TextView eqState = Y.t(engine.eqOn ? "ON " : "OFF ", 11.0f, Y.LF, true);
         row3.addView(eqState);
-        row3.addView(new Ui.Tog(M, engine.eqOn, new Y.BoolCb() {
+        final Ui.Tog homeTog = new Ui.Tog(M, engine.eqOn, new Y.BoolCb() {
             @Override
             public void on(boolean z) {
                 eqState.setText(z ? "ON " : "OFF ");
                 engine.eqOn = z;
                 M.sp.edit().putBoolean("eqOn", z).apply();
                 engine.eqVer++;
+                Scr.eqChanged();
             }
-        }));
+        });
+        row3.addView(homeTog);
         TextView btn = Y.btn("Presets", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view2) {
             M.push(Scr.eq());
         } });
@@ -1360,6 +1438,7 @@ public class Pl {
         LinearLayout row4 = Y.row();
         String[] strArr = {"31", "62", "125", "250", "500", "1K", "2K", "4K", "8K", "16K"};
         final Ui.VSlider[] vSliderArr = new Ui.VSlider[10];
+        final TextView[] eqPreset = {Y.t("PRESET: " + M.sp.getString("eqn", "Custom"), 11.0f, Y.LF, true)};
         for (int i3_ = 0; i3_ < 10; i3_++) {
             final int i3 = i3_;
             LinearLayout col6 = Y.col();
@@ -1373,6 +1452,8 @@ public class Pl {
                         engine.eq[i3] = f;
                         engine.eqVer++;
                         Scr.saveEq();
+                        M.sp.edit().putString("eqn", "Custom").apply();   // 10.9: a hand-moved slider is no longer the loaded preset
+                        eqPreset[0].setText("PRESET: Custom");
                     }
                 }
             };
@@ -1381,8 +1462,29 @@ public class Pl {
             row4.addView(col6, new LinearLayout.LayoutParams(0, -2, 1.0f));
         }
         col5.addView(row4, Y.lp(-1, -2, 6.0f));
+        // 10.9: preset name + Reset (the Home equalizer had no reset, and preset changes made in the Presets screen never reached these sliders)
+        LinearLayout row5 = Y.row();
+        row5.setGravity(16);
+        eqPreset[0].setPadding(dp(10.0f), dp(7.0f), dp(10.0f), dp(7.0f));
+        Y.lcd(eqPreset[0], 6.0f);
+        row5.addView(eqPreset[0], new LinearLayout.LayoutParams(0, -2, 1.0f));
+        TextView resetBtn = Y.btn("Reset", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view2) {
+            Scr.eqReset();
+            M.flash("EQUALIZER RESET TO FLAT");
+        } });
+        ((LinearLayout.LayoutParams) resetBtn.getLayoutParams()).leftMargin = dp(8.0f);
+        row5.addView(resetBtn);
+        col5.addView(row5, Y.lp(-1, -2, 8.0f));
         panel3.addView(col5);
         col2.addView(panel3, Y.lp(-1, -2, 8.0f));
+        Scr.eqBind(col, new java.lang.Runnable() { @Override public void run() {
+            for (int i7 = 0; i7 < 10; i7++) {
+                vSliderArr[i7].set(engine.eq[i7]);
+            }
+            homeTog.setOn(engine.eqOn);
+            eqState.setText(engine.eqOn ? "ON " : "OFF ");
+            eqPreset[0].setText("PRESET: " + M.sp.getString("eqn", "Custom"));
+        } });
         Ui.Panel panel4 = Y.panel(1, false);
         LinearLayout col7 = Y.col();
         String[][] strArr2 = {new String[]{"Library", "All songs"}, new String[]{"Playlists", ""}, new String[]{"Artists", ""}, new String[]{"Albums", ""}, new String[]{"Recently Added", "Newest first"}, new String[]{"Recently Played", "From your history"}, new String[]{"Favourites", "Starred tracks"}, new String[]{"Queue", "Up next, reorder, save"}};

@@ -655,7 +655,8 @@ final class Fx {
                         {"Spatial / crossfeed / stereo", "Crossfeed, width, balance, mono, swap, polarity"},
                         {"Dynamic EQ", dOn ? "on" : "off - 4 bands"},
                         {"Compressor", cOn ? String.format(Locale.US, "%.0f dB, %.1f:1", cThr, cRatio) : "off"},
-                        {"Limiter & saturation", (limOn ? "true-peak " + String.format(Locale.US, "%.1f", limCeil) + " dB" : "limiter off") + (sOn ? ", saturation on" : "")}};   // 10.2: the "Presets" row was removed (it opened the Graphic EQ again; presets stay inside the Graphic EQ screen)
+                        {"Limiter & saturation", (limOn ? "true-peak " + String.format(Locale.US, "%.1f", limCeil) + " dB" : "limiter off") + (sOn ? ", saturation on" : "")},
+                        {"Reset & recovery", "Clear DSP memory, restore defaults, automatic recovery (10.9)"}};   // 10.2: the "Presets" row was removed (it opened the Graphic EQ again; presets stay inside the Graphic EQ screen)
                 for (int i_ = 0; i_ < rows.length; i_++) {
                     final int i = i_;
                     if (i > 0) {
@@ -665,7 +666,7 @@ final class Fx {
                         @Override
                         public void onClick(View v) {
                             View s = i == 0 ? geqScreen() : i == 1 ? Peq.screen() : i == 2 ? autoEqScreen() : i == 3 ? convScreen() : i == 4 ? Scr.dspScreen() : i == 5 ? dynEqScreen()
-                                    : i == 6 ? compScreen() : limScreen();
+                                    : i == 6 ? compScreen() : i == 7 ? limScreen() : Rec.screen();
                             M.push(s);
                         }
                     }));

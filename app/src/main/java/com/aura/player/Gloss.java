@@ -33,9 +33,71 @@ public final class Gloss extends Drawable {
     private final RectF inset = new RectF();
     private final RectF edge = new RectF();
 
-    /** Glass opacity (0..1) of raised surfaces and of the recessed LCD face in 3D mode. */
-    private static final float GLASS_RAISED = 0.74f;
-    private static final float GLASS_WELL = 0.70f;
+    /** Glass opacity (0..1) of raised surfaces and of the recessed LCD face in 3D mode (10.3: tuned per theme). */
+    private static float glassRaised() {
+        switch (Th.t) {
+            case 1: return 0.88f;   // Noir: dense, dark enamel
+            case 2: return 0.66f;   // Aqua: clearer glass
+            case 3: return 0.86f;   // Egypt: solid bronze
+            default: return 0.74f;  // Green: original
+        }
+    }
+
+    private static float glassWell() {
+        switch (Th.t) {
+            case 1: return 0.82f;
+            case 2: return 0.64f;
+            case 3: return 0.80f;
+            default: return 0.70f;
+        }
+    }
+
+    /** Reflection tint (RGB) and the strength of its two stops, per theme. */
+    private static int reflRgb() {
+        switch (Th.t) {
+            case 1: return 0xE4FFB8;   // pale neon lime
+            case 3: return 0xFFE4A6;   // warm gold
+            default: return 0xFFFFFF;
+        }
+    }
+
+    private static int reflTop() {
+        switch (Th.t) {
+            case 1: return 0x3C;
+            case 2: return 0xA2;
+            case 3: return 0x5A;
+            default: return 0x72;
+        }
+    }
+
+    private static int reflMid() {
+        switch (Th.t) {
+            case 1: return 0x16;
+            case 2: return 0x36;
+            case 3: return 0x20;
+            default: return 0x28;
+        }
+    }
+
+    /** Darkening at the bottom of raised glass. */
+    private static int bottomShade() {
+        switch (Th.t) {
+            case 1: return 0x58;
+            case 2: return 0x26;
+            case 3: return 0x4C;
+            default: return 0x3D;
+        }
+    }
+
+    /** Bright chrome edge (top / left) colour. */
+    private static int chromeEdge() {
+        switch (Th.t) {
+            case 1: return 0x78E4FFB8;
+            case 2: return 0xCCFFFFFF;
+            case 3: return 0xB4FFE4A6;
+            default: return 0xA8FFFFFF;
+        }
+    }
 
     private int drawableAlpha = 255;
     private ColorFilter colorFilter;
@@ -154,31 +216,46 @@ public final class Gloss extends Drawable {
             // Translucent tinted glass body.
             fill(canvas, body, r,
                     new LinearGradient(0, body.top, 0, body.bottom,
-                            fade(colors, GLASS_RAISED), null, Shader.TileMode.CLAMP));
+                            fade(colors, glassRaised()), null, Shader.TileMode.CLAMP));
 
             canvas.clipPath(clip);
 
             // Broad, soft glass reflection.
             p.setStyle(Paint.Style.FILL);
             p.setShader(new LinearGradient(0, body.top, 0, body.top + body.height() * .68f,
-                    new int[]{0x72FFFFFF, 0x28FFFFFF, 0x00FFFFFF},
+                    new int[]{(reflTop() << 24) | reflRgb(), (reflMid() << 24) | reflRgb(), reflRgb()},
                     new float[]{0f, .38f, 1f}, Shader.TileMode.CLAMP));
             canvas.drawRect(body.left, body.top, body.right,
                     body.top + body.height() * .68f, p);
             p.setShader(new LinearGradient(0, body.bottom - body.height() * .28f,
                     0, body.bottom,
-                    new int[]{0x00000000, 0x1A000000, 0x3D000000},
+                    new int[]{0x00000000, ((bottomShade() * 2 / 5) << 24), (bottomShade() << 24)},
                     null, Shader.TileMode.CLAMP));
             canvas.drawRect(body.left, body.bottom - body.height() * .28f,
                     body.right, body.bottom, p);
             p.setShader(null);
 
             // Subtle chrome edge: bright top/left, shaded bottom/right.
-            stroke(canvas, body, r, Math.max(1f, s * .72f), 0xA8FFFFFF);
+            stroke(canvas, body, r, Math.max(1f, s * .72f), chromeEdge());
             stroke(canvas, inset, innerR, Math.max(1f, s * .55f), 0x4D000000);
             edge.set(body.left + s * 1.8f, body.top + s * .85f,
                     body.right - s * 1.8f, body.top + s * 2.0f);
             stroke(canvas, edge, Math.max(0f, r - s), Math.max(1f, s * .42f), 0x65FFFFFF);
+
+            if (Th.t == 1 && rim != 0) {
+                // Noir: faint neon glow just inside the rim
+                stroke(canvas, inset, innerR, Math.max(1f, s * 1.25f), (rim & 0x00FFFFFF) | 0x38000000);
+            } else if (Th.t == 3) {
+                // Egypt: engraved gold hairline inside the bevel
+                stroke(canvas, inset, innerR, Math.max(1f, s * .38f), 0x58FFD27A);
+            } else if (Th.t == 2) {
+                // Aqua: soft light collecting at the bottom of the glass
+                p.setStyle(Paint.Style.FILL);
+                p.setShader(new LinearGradient(0, body.bottom - body.height() * .34f, 0, body.bottom,
+                        new int[]{0x00BFF3FF, 0x3CBFF3FF}, null, Shader.TileMode.CLAMP));
+                canvas.drawRect(body.left, body.bottom - body.height() * .34f, body.right, body.bottom, p);
+                p.setShader(null);
+            }
 
             canvas.restoreToCount(save);
 
@@ -196,7 +273,7 @@ public final class Gloss extends Drawable {
             canvas.clipPath(clip);
             fill(canvas, inset, innerR,
                     new LinearGradient(0, inset.top, 0, inset.bottom,
-                            fade(colors, GLASS_WELL), null, Shader.TileMode.CLAMP));
+                            fade(colors, glassWell()), null, Shader.TileMode.CLAMP));
             p.setShader(new LinearGradient(0, inset.top, 0, inset.top + inset.height() * .4f,
                     new int[]{0x50000000, 0x00000000}, null, Shader.TileMode.CLAMP));
             canvas.drawRect(inset.left, inset.top, inset.right,

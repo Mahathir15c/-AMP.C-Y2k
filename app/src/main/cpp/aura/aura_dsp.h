@@ -437,6 +437,8 @@ public:
         dN_ = std::max(1, (int)std::lround(0.00027 * rate));               // ~0.27 ms inter-aural delay
         dl_.assign(dN_, 0.f); dr_.assign(dN_, 0.f); dp_ = 0; lpL_ = lpR_ = 0.f;
     }
+    // 10.9: clears the cross-feed delay lines and filters (parameters are kept)
+    void resetState() { std::fill(dl_.begin(), dl_.end(), 0.f); std::fill(dr_.begin(), dr_.end(), 0.f); dp_ = 0; lpL_ = lpR_ = 0.f; }
     void set(const StereoParams& p) {
         lock(); pend_ = p; gen_.fetch_add(1, std::memory_order_release); unlock();
     }
@@ -645,6 +647,16 @@ public:
     bool active() const { return cur_ != nullptr && enabled_.load(std::memory_order_relaxed); }
     void setEnabled(bool e) { enabled_.store(e); }
     int latency() const { return BLOCK; }
+    // 10.9: clears the input / output / frequency-delay-line history of the loaded impulse response (the IR itself is kept)
+    void resetState() {
+        State* s = cur_.get();
+        if (!s) return;
+        s->fill = 0; s->fdlPos = 0;
+        for (int c = 0; c < 2; c++) {
+            std::fill(s->in[c].begin(), s->in[c].end(), 0.f); std::fill(s->prev[c].begin(), s->prev[c].end(), 0.f); std::fill(s->out[c].begin(), s->out[c].end(), 0.f);
+            std::fill(s->fdlRe[c].begin(), s->fdlRe[c].end(), 0.f); std::fill(s->fdlIm[c].begin(), s->fdlIm[c].end(), 0.f);
+        }
+    }
     void process(float* d, int frames) {  // stereo interleaved, in place
         State* s = cur_.get();
         if (!s || !enabled_.load(std::memory_order_relaxed)) return;

@@ -3,6 +3,7 @@
 #include "aura_core.h"
 #include "aura_dsp.h"
 #include "aura_fx.h"
+#include "aura_lab.h"
 #include <mutex>
 
 namespace aura {
@@ -48,6 +49,10 @@ public:
         tpl_.prepare(rate, std::min(ch, 2), -1.0, 120.0);
         tplWasOn_ = false;
         nGain_ = 1.0f;
+        preCap_ = (size_t)std::max(8192, rate / 2);
+        pre_.assign(preCap_ * fb_, 0);
+        framesTotal_ = 0; latched_ = false; resetReq_.store(false); poisonReq_.store(0);
+        probe_.clear(); guard_.clear();
         cbCount_.store(0); ringMin_.store(UINT32_MAX); ringMax_.store(0); totBlocks_.store(0); alteredBlocks_.store(0);
         lastBlockAltered_.store(false);
         {   // an impulse response that was loaded for another rate is rebuilt for this one
@@ -109,7 +114,19 @@ public:
     }
 
     // ---- producer side (decode thread) ----
-    size_t writeFrames(const uint8_t* src, size_t frames) { return ring_.write(src, frames); }
+    size_t writeFrames(const uint8_t* src, size_t frames) {
+        size_t n = ring_.write(src, frames);
+        if (n && probeOn_.load(std::memory_order_relaxed)) { probe_.hw = fnv1a(probe_.hw, src, n * fb_); probe_.fw += n; probe_.pubProducer(); }
+        return n;
+    }
+    // ---- 10.9 Audio Lab controls / readers (any thread) ----
+    void probeSnapshot(int64_t* dst) const { probe_.get(dst); }
+    void probeReset() { probeResetReq_.store(true); probe_.hw = FNV_INIT; probe_.fw = 0; probe_.pubProducer(); }
+    void setProbeEnabled(bool on) { probeOn_.store(on); }
+    void guardSnapshot(int64_t* dst) const { guard_.get(dst); }
+    void setAutoRecover(bool on) { guard_.v[G_AUTO].store(on ? 1 : 0); }
+    void requestDspReset() { resetReq_.store(true); }
+    void requestPoison(int what) { poisonReq_.store(what); }   // test hook for the recovery self-test
     size_t frameBytes() const { return fb_; }
     size_t ringFrames() const { return ring_.capacityFrames(); }
     size_t buffered() const {
@@ -127,6 +144,7 @@ public:
     }
     void flush() {
         flushTarget_.store(ring_.wrPos(), std::memory_order_release);
+        probe_.hw = FNV_INIT; probe_.fw = 0; probe_.pubProducer();   // new verification epoch (the consumer restarts its half when it sees the flush)
         flushGen_.fetch_add(1, std::memory_order_release);
     }
     void setEof(bool e) { eof_.store(e); }
@@ -171,6 +189,15 @@ public:
     // Returns the number of frames that came from the ring (the rest is silence).
     int render(void* out, int frames) {
         uint8_t* o = (uint8_t*)out;
+        framesTotal_ += frames;
+        // 10.9: manual DSP reset / test poison requested from the UI thread
+        if (int pz = poisonReq_.exchange(0)) { peq_.poison(pz == 1 ? std::nan("") : 1e30); geq_.poison(pz == 1 ? std::nan("") : 1e30); }
+        if (resetReq_.exchange(false)) {
+            resetDspState();
+            latched_ = false; guard_.v[G_LATCHED].store(0, std::memory_order_relaxed);
+            guard_.add(G_MAN_RESETS, 1); guard_.v[G_LAST_KIND].store(4, std::memory_order_relaxed);
+            guard_.v[G_LAST_MS].store(framesTotal_ * 1000 / rate_, std::memory_order_relaxed);
+        }
         // flush requested by the producer / UI?
         uint32_t fg = flushGen_.load(std::memory_order_acquire);
         if (fg != seenFlush_) {
@@ -181,7 +208,9 @@ public:
             comp_.reset();
             primed_ = false;
             curPrime_ = prime_;
+            probeEpoch();
         }
+        if (probeResetReq_.exchange(false)) probeEpoch();
         peq_.refresh();
         geq_.refresh();
         comp_.refresh();
@@ -223,14 +252,23 @@ public:
                 underflows_.fetch_add(1);
                 primed_ = false;
                 curPrime_ = reprime_;
+                probe_.add(P_ZFILL, (int64_t)(frames - got));
             }
         }
-        if (fmt_ == F32 && got > 0) postFloat((float*)o, (int)got);
+        const bool wantPre = got > 0 && (probeOn_.load(std::memory_order_relaxed) || (fmt_ == F32 && guard_.v[G_AUTO].load(std::memory_order_relaxed)));
+        float preMean = 0.0f;
+        bool preKept = false;
+        if (wantPre) preKept = probeIn(o, (int)got, preMean);
+        if (fmt_ == F32 && got > 0) {
+            postFloat((float*)o, (int)got);
+            guardCheck((float*)o, (int)got, preKept, preMean);
+        }
         else if (got > 0) {  // integer / raw streams are never modified; they only feed the analyser tap
             totBlocks_.fetch_add(1, std::memory_order_relaxed);
             lastBlockAltered_.store(false, std::memory_order_relaxed);
             if (vizInt_.load(std::memory_order_relaxed)) tapInt(o, (int)got);
         }
+        if (preKept && probeOn_.load(std::memory_order_relaxed)) probeOut(o, (int)got);
         return (int)got;
     }
 
@@ -238,6 +276,143 @@ public:
     size_t primeFrames() const { return prime_; }
 
 private:
+    // ---------------------------------------------------------------------------------------------
+    // 10.9 Audio Lab: bit-perfect probe + DSP guard (audio thread only; relaxed atomics, no allocation)
+    // ---------------------------------------------------------------------------------------------
+    void resetDspState() {
+        peq_.resetState(); geq_.resetState(); comp_.reset(); dyn_.resetState(); stereo_.resetState(); conv_.resetState();
+        tpl_.reset(); nGain_ = normTarget_.load(std::memory_order_relaxed);
+    }
+    void probeEpoch() {
+        int64_t ep = probe_.v[P_EPOCH].load(std::memory_order_relaxed);
+        int64_t hwr = probe_.v[P_HWR].load(std::memory_order_relaxed), fwr = probe_.v[P_FWR].load(std::memory_order_relaxed);
+        probe_.clear();
+        probe_.v[P_EPOCH].store(ep + 1, std::memory_order_relaxed);
+        probe_.hw = (uint64_t)hwr; probe_.fw = (uint64_t)fwr;   // the producer owns these; keep what it published
+        probe_.pubProducer();
+    }
+    // Before processing: hash + integrity statistics of what came out of the ring, and a copy for the later comparison.
+    bool probeIn(const uint8_t* o, int n, float& meanOut) {
+        const size_t bps = (size_t)bytesPerSample(fmt_);
+        const bool keep = (size_t)n <= preCap_;
+        if (keep) std::memcpy(pre_.data(), o, (size_t)n * fb_); else probe_.add(P_SKIP, 1);
+        if (!probeOn_.load(std::memory_order_relaxed)) {   // guard only: just the mean
+            double s = 0; const float* f = (const float*)o;
+            for (int i = 0; i < n * ch_; i++) s += f[i];
+            meanOut = (float)(s / (double)(n * ch_));
+            return keep;
+        }
+        probe_.hin = fnv1a(probe_.hin, o, (size_t)n * fb_);
+        const float full = fmt_ == F32 ? 1.0f : 0.99996f;
+        int64_t clip = 0, jumps = 0, zruns = 0;
+        float peak = 0.f;
+        const int64_t zthr = std::max(8, rate_ / 200);   // 5 ms
+        double sumAll = 0;
+        for (int i = 0; i < n; i++) {
+            bool allZero = true;
+            for (int c = 0; c < ch_; c++) {
+                float x = labSample(o + ((size_t)i * ch_ + c) * bps, fmt_);
+                if (x != x) { x = 0.f; }
+                float ax = std::fabs(x);
+                if (ax > peak) peak = ax;
+                if (ax >= full) clip++;
+                if (x != 0.f) allZero = false;
+                if (c < 2) {
+                    if (probe_.havePrev && std::fabs(x - probe_.prev[c]) > 1.2f) jumps++;
+                    probe_.prev[c] = x;
+                    if (c == 0) probe_.dcL += x; else probe_.dcR += x;
+                }
+                sumAll += x;
+            }
+            probe_.havePrev = true;
+            if (allZero) {
+                if (probe_.seenSound) { probe_.zrun++; if (probe_.zrun == zthr) zruns++; }
+            } else { probe_.seenSound = true; probe_.zrun = 0; }
+        }
+        probe_.dcN += n;
+        meanOut = (float)(sumAll / (double)(n * ch_));
+        probe_.add(P_FRAMES, n); probe_.add(P_BLOCKS, 1);
+        if (clip) probe_.add(P_CLIP, clip);
+        if (jumps) probe_.add(P_JUMPS, jumps);
+        if (zruns) probe_.add(P_ZRUNS, zruns);
+        int64_t pk = (int64_t)((double)peak * 1e6);
+        if (pk > probe_.v[P_PEAK].load(std::memory_order_relaxed)) probe_.v[P_PEAK].store(pk, std::memory_order_relaxed);
+        probe_.v[P_HIN].store((int64_t)probe_.hin, std::memory_order_relaxed);
+        probe_.v[P_DCL].store((int64_t)(probe_.dcL / (double)probe_.dcN * 1e6), std::memory_order_relaxed);
+        probe_.v[P_DCR].store((int64_t)((ch_ > 1 ? probe_.dcR : probe_.dcL) / (double)probe_.dcN * 1e6), std::memory_order_relaxed);
+        return keep;
+    }
+    // After processing: compare what is handed to the device with what came out of the ring.
+    void probeOut(const uint8_t* o, int n) {
+        const size_t bps = (size_t)bytesPerSample(fmt_);
+        probe_.hout = fnv1a(probe_.hout, o, (size_t)n * fb_);
+        const int64_t base = probe_.v[P_FRAMES].load(std::memory_order_relaxed) - n;   // index of the first frame of this block
+        int64_t modF = 0, modS = 0, nonf = 0, first = -1;
+        double maxd = 0;
+        for (int i = 0; i < n; i++) {
+            bool fm = false;
+            const size_t off = (size_t)i * fb_;
+            if (std::memcmp(o + off, pre_.data() + off, fb_) != 0) {
+                for (int c = 0; c < ch_; c++) {
+                    const size_t so = off + (size_t)c * bps;
+                    if (std::memcmp(o + so, pre_.data() + so, bps) == 0) continue;
+                    modS++; fm = true;
+                    double a = labSample(o + so, fmt_), b = labSample(pre_.data() + so, fmt_);
+                    double d = std::fabs(a - b);
+                    if (fmt_ != F32) d *= (fmt_ == I16 ? 32768.0 : fmt_ == I24 ? 8388608.0 : 2147483648.0);
+                    else d *= 1e9;
+                    if (d == d && d > maxd) maxd = d;
+                }
+            }
+            if (fm) { modF++; if (first < 0) first = base + i; }
+            if (fmt_ == F32) { float x; std::memcpy(&x, o + off, 4); if (!std::isfinite(x)) nonf++; if (ch_ > 1) { std::memcpy(&x, o + off + 4, 4); if (!std::isfinite(x)) nonf++; } }
+        }
+        probe_.add(P_SAME, n - modF);
+        if (modF) { probe_.add(P_MODF, modF); probe_.add(P_MODS, modS); }
+        if (nonf) probe_.add(P_NONF, nonf);
+        if (first >= 0 && probe_.v[P_FIRST].load(std::memory_order_relaxed) < 0) probe_.v[P_FIRST].store(first, std::memory_order_relaxed);
+        if ((int64_t)maxd > probe_.v[P_MAXD].load(std::memory_order_relaxed)) probe_.v[P_MAXD].store((int64_t)maxd, std::memory_order_relaxed);
+        probe_.v[P_HOUT].store((int64_t)probe_.hout, std::memory_order_relaxed);
+    }
+    // After the float chain: detect NaN / Inf / runaway / DC runaway; recover (replace the block by the unprocessed input, reset every stage).
+    void guardCheck(float* d, int n, bool preKept, float preMean) {
+        guard_.add(G_CHECKED, 1);
+        const int cnt = n * ch_;
+        bool nonf = false;
+        float peak = 0.f;
+        double sum = 0;
+        for (int i = 0; i < cnt; i++) {
+            float x = d[i];
+            if (!std::isfinite(x)) { nonf = true; break; }
+            float ax = std::fabs(x);
+            if (ax > peak) peak = ax;
+            sum += x;
+        }
+        int kind = 0;
+        if (nonf) { kind = 1; guard_.add(G_NONF, 1); }
+        else {
+            int64_t pk = (int64_t)((double)peak * 1e6);
+            if (pk > guard_.v[G_POST_PEAK].load(std::memory_order_relaxed)) guard_.v[G_POST_PEAK].store(pk, std::memory_order_relaxed);
+            if (peak > 32.0f) { kind = 2; guard_.add(G_OVER, 1); }
+            else {
+                float mean = (float)(sum / (double)cnt);
+                if (std::fabs(mean) > 0.5f && std::fabs(preMean) < 0.05f) { if (++guard_.dcStreak >= 3) { kind = 3; guard_.add(G_DC, 1); guard_.dcStreak = 0; } }
+                else guard_.dcStreak = 0;
+            }
+        }
+        if (!kind) return;
+        guard_.v[G_LAST_KIND].store(kind, std::memory_order_relaxed);
+        const int64_t nowMs = framesTotal_ * 1000 / rate_;
+        guard_.v[G_LAST_MS].store(nowMs, std::memory_order_relaxed);
+        if (!guard_.v[G_AUTO].load(std::memory_order_relaxed)) return;   // counting only
+        if (preKept) std::memcpy(d, pre_.data(), (size_t)n * fb_); else std::memset(d, 0, (size_t)n * fb_);
+        for (int i = 0; i < cnt; i++) if (!std::isfinite(d[i])) d[i] = 0.f;   // an input that was already broken must not pass either
+        resetDspState();
+        guard_.add(G_AUTO_RESETS, 1); guard_.add(G_BYPASSED, 1);
+        guard_.evFrames[0] = guard_.evFrames[1]; guard_.evFrames[1] = guard_.evFrames[2]; guard_.evFrames[2] = framesTotal_;
+        if (framesTotal_ - guard_.evFrames[0] < (int64_t)5 * rate_) { latched_ = true; guard_.v[G_LATCHED].store(1, std::memory_order_relaxed); }
+    }
+
     void tapInt(const uint8_t* o, int n) {
         uint64_t w = vizWr_.load(std::memory_order_relaxed);
         for (int i = 0; i < n; i++) {
@@ -256,7 +431,7 @@ private:
     void postFloat(float* d, int n) {
         const bool bp = bitPerfect_.load(std::memory_order_relaxed);
         bool altered = false;
-        if (!bp) {
+        if (!bp && !latched_) {
             // 10.0 documented order: Preamp / normalisation -> Graphic EQ -> Parametric EQ -> Convolution -> Crossfeed / stereo DSP
             //                        -> Saturation -> Dynamic EQ -> Compressor -> True-peak limiter -> Volume (below) -> Output
             const float nt = normTarget_.load(std::memory_order_relaxed);
@@ -313,6 +488,14 @@ private:
         lastBlockAltered_.store(altered, std::memory_order_relaxed);
     }
 
+    LabProbe probe_;
+    LabGuard guard_;
+    std::vector<uint8_t> pre_;
+    size_t preCap_ = 0;
+    int64_t framesTotal_ = 0;
+    bool latched_ = false;
+    std::atomic<bool> probeOn_{true}, resetReq_{false}, probeResetReq_{false};
+    std::atomic<int> poisonReq_{0};
     int rate_ = 48000, ch_ = 2, fmt_ = F32;
     size_t fb_ = 8, prime_ = 64, reprime_ = 64, curPrime_ = 64;
     ByteRing ring_;

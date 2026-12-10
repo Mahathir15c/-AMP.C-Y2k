@@ -520,6 +520,10 @@ final class Dac {
         return sb.append("\n").toString();
     }
 
+    static volatile byte[] usbRaw;
+    static volatile int usbRawVer;
+    static volatile String usbName = "";
+
     static void readUsb(final Main M, final TextView target) {
         final UsbManager um = (UsbManager) M.getSystemService("usb");
         try {
@@ -561,6 +565,9 @@ final class Dac {
             }
             byte[] raw = con.getRawDescriptors();
             con.close();
+            usbRaw = raw;   // 10.9: the USB analyzer parses the same bytes
+            usbName = d.getProductName() == null ? "USB DAC" : d.getProductName();
+            usbRawVer++;
             usbReport = raw == null ? tag("UNKNOWN") + "descriptors not available." : parseDescriptors(d, raw);
         } catch (Throwable t) {
             usbReport = tag("UNKNOWN") + "could not read descriptors: " + t;
@@ -733,6 +740,36 @@ final class Dac {
         return sb.toString().trim();
     }
 
+    /** 10.9: shortcuts from the DAC Control Center into the Audio Lab tools that extend it. */
+    static View labLinks(final Main M) {
+        LinearLayout c = Y.col();
+        c.addView(Y.rowNav("USB DAC capability analyzer", "Parsed descriptors, clock, endpoints, cross-check with Android", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                M.push(UsbAn.screen());
+            }
+        }));
+        c.addView(Y.rowNav("DAC output diagnostics", "Format matrix, channel test, stability soak, volume path", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                M.push(DacDx.screen());
+            }
+        }));
+        c.addView(Y.rowNav("Clock drift monitor", "Audio clock against the system clock", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                M.push(Drift.screen());
+            }
+        }));
+        c.addView(Y.rowNav("Bit-perfect verification", "Sample-level proof of what Aura delivers", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                M.push(Bpv.screen());
+            }
+        }));
+        return c;
+    }
+
     static View screen() {
         final Main M = Main.I;
         final Engine e = M.e;
@@ -845,7 +882,13 @@ final class Dac {
         String limits = "What Android cannot do: change a DAC's digital filter, gain stage or clock. USB audio only exposes playback formats and (on some DACs) a volume that Android itself handles. "
             + "Aura therefore sends no commands to the DAC. DAC-specific settings (for example EPZ TP35 Pro filters) are changed with the maker's app. Everything above is read back from Android or the USB descriptors, nothing is simulated.";
         View root = Scr.sub("DAC CONTROL CENTER", pv, titled("CONNECTION", status), titled("DAC CAPABILITIES", cap), titled("NEGOTIATION: REQUESTED vs ACTUAL", neg), titled("BUFFER, LATENCY, XRUNS", buf),
-            titled("VOLUME", vol), titled("CONTROLS", controls), titled("USB DESCRIPTORS (HARDWARE)", usb), titled("EVENTS", ev), Scr.note(limits));
+            titled("VOLUME", vol), titled("CONTROLS", controls), titled("USB DESCRIPTORS (HARDWARE)", usb), titled("AUDIO LAB (10.9)", labLinks(M)), titled("EVENTS", ev), Scr.note(limits));
+        pv.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                M.push(SigPath.screen());   // 10.9: tap the picture for the detailed live signal path
+            }
+        });
         Pl.bind(root, refresh, refresh, null);
         refresh.run();
         return root;

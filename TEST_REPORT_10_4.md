@@ -1,0 +1,10 @@
+# 10.4 test report
+
+Run here (desktop JVM 21, android.jar API 34):
+- Whole Java source tree compiles against android.jar with 0 errors (the 10.3 source compiled the same way as baseline).
+- `tools/desktop-tests/UpdTest` : ALL UPDATER TESTS PASSED (93 checks, unchanged tests).
+- `tools/desktop-tests/Upd104Test` : renamed APK / checksum names from the real 10.3 upload, original names, unrelated multi-line sums still refused,
+  version comparison, and 12 quality-badge rules (CD, 24-bit, hi-res, 16/192, MP3, AAC, OGG, OPUS, ALAC unknown depth, DXD, DSD64/128, no rate).
+
+NOT run here (no Android SDK / NDK / device available): the Gradle + NDK build, the APK itself, and on-device behaviour. The stuck-playback fix is based on
+reading the code paths (see CHANGELOG_10_4.md); please confirm on the phone with a 96 kHz FLAC, fast next / previous taps and a notification sound.

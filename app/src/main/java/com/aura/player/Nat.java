@@ -95,4 +95,43 @@ final class Nat {
             return def;
         }
     }
+
+    // ---- 10.9 Audio Lab (native probes) ----
+    // nProbe(h): long[24], per verification epoch (restarts on seek / track change / nProbeReset)
+    static final int P_FRAMES = 0;   // frames read from the ring (real audio, zero-fill excluded)
+    static final int P_SAME = 1;     // frames whose delivered bytes equal the ring bytes
+    static final int P_MODF = 2;     // frames with at least one modified sample
+    static final int P_MODS = 3;     // modified samples
+    static final int P_FIRST = 4;    // index of the first modified frame, -1 none
+    static final int P_HIN = 5;      // FNV-1a 64 of the bytes read from the ring (before any processing)
+    static final int P_HOUT = 6;     // FNV-1a 64 of the bytes handed to the audio device
+    static final int P_MAXD = 7;     // max |out-in|: float streams 1e-9 units, integer streams LSBs
+    static final int P_ZFILL = 8;    // frames of zero fill because the ring ran dry
+    static final int P_NONF = 9;     // non-finite samples in the delivered float output
+    static final int P_CLIP = 10;    // samples at / over full scale in the decoded stream
+    static final int P_PEAK = 11;    // decoded-stream peak x 1e6
+    static final int P_JUMPS = 12;   // hard discontinuities (step > 1.2) in the decoded stream
+    static final int P_ZRUNS = 13;   // runs of >= 5 ms exact digital zero after the first sound
+    static final int P_HWR = 14;     // FNV-1a 64 of the bytes the Java side wrote
+    static final int P_FWR = 15;     // frames the Java side wrote this epoch
+    static final int P_EPOCH = 16;
+    static final int P_SKIP = 17;    // blocks too large to compare
+    static final int P_DCL = 18;     // mean of L x 1e6
+    static final int P_DCR = 19;     // mean of R x 1e6
+    static final int P_BLOCKS = 20;
+    static native long[] nProbe(long h);
+    static native void nProbeReset(long h);
+    static native void nProbeEnable(long h, boolean on);
+    // nGuard(h): long[16]
+    static final int G_CHECKED = 0, G_NONF = 1, G_OVER = 2, G_DC = 3, G_AUTO_RESETS = 4, G_MAN_RESETS = 5, G_LAST_KIND = 6, G_LAST_MS = 7,
+            G_BYPASSED = 8, G_AUTO = 9, G_POST_PEAK = 10, G_LATCHED = 11;
+    static native long[] nGuard(long h);
+    static native void nGuardConfig(long h, boolean autoRecover);
+    /** Asks the audio thread to clear the memory of every DSP stage (settings are kept) and release a latched bypass. */
+    static native void nResetDsp(long h);
+    /** {status (0 ok, -1 unavailable, else oboe code), framePosition, CLOCK_MONOTONIC nanos, framesWritten, framesRead}. */
+    static native long[] nTimestamp(long h);
+    /** Device-free self-tests of the real native path: {allOk, cases, passed, per-case 1/0 ...}. */
+    static native long[] nProbeSelfTest();
+    static native long[] nGuardSelfTest();
 }

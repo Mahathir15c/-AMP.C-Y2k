@@ -80,6 +80,7 @@ public class Spec {
         Out out = new Out();
         out.title = str;
         out.declBits = declBits(context, uri);
+        Integ.prepare(context, uri);   // 10.9: FLAC STREAMINFO (bit depth and stored MD5) for the integrity check
         try {
             AssetFileDescriptor openAssetFileDescriptor = context.getContentResolver().openAssetFileDescriptor(uri, "r");
             out.size = openAssetFileDescriptor.getLength();
@@ -209,6 +210,8 @@ public class Spec {
 
     /** Classification, DXD notes and the spectrogram image (shared by the codec and native-WAV paths). */
     static Out finish(Dsp.Acc acc2, Out out, String str) {
+        Integ.fileTitle = str;
+        Adv.lastTitle = str;
         out.r = acc2.finish();
         if (out.dur == 0.0d) {
             out.dur = out.r.frames / out.rate;

@@ -60,7 +60,7 @@ public class Scr {
         } })));
         LinearLayout col2 = Y.col();
         col2.setPadding(dp(10.0f), dp(8.0f), dp(10.0f), dp(6.0f));
-        col2.addView(Y.seg(new String[]{"Fidelity", "Mastering"}, amode, new Y.IntCb() {
+        col2.addView(Y.seg(new String[]{"Fidelity", "Mastering", "Spectrum"}, amode, new Y.IntCb() {
             @Override
             public void on(int i) {
                 Scr.amode = i;
@@ -207,6 +207,9 @@ public class Scr {
                 res.addView(line);
                 if (amode == 0) {
                     fidelity(out, result);
+                    return;
+                } else if (amode == 2) {
+                    AdvUi.render(res, out);   // 10.9: whole-file spectrum, spectrogram, levels, stereo
                     return;
                 } else {
                     mastering(out, result);
@@ -508,6 +511,54 @@ public class Scr {
         }
     }
 
+    // ---- 10.9: one shared EQ state. The Home equalizer and the Equalizer / Presets screen used to keep their own copies of the slider
+    // positions, so a preset or a reset made in the Presets screen never reached the Home sliders (they only refreshed on a track change). ----
+    static final ArrayList<Runnable> EQ_SYNC = new ArrayList<Runnable>();
+
+    /** Registers a UI refresher (re-reads engine.eq, eqOn and the preset name). It is removed again when the view is detached. */
+    static void eqBind(final View v, final Runnable r) {
+        EQ_SYNC.add(r);
+        v.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View x) {
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View x) {
+                EQ_SYNC.remove(r);
+            }
+        });
+    }
+
+    /** Tells every visible EQ screen (Home sliders, Equalizer screen) to re-read the engine values. UI only; nothing is written here. */
+    static void eqChanged() {
+        ArrayList<Runnable> copy = new ArrayList<Runnable>(EQ_SYNC);
+        for (Runnable r : copy) {
+            try {
+                r.run();
+            } catch (Throwable t) {
+                // a refresher of a screen that is going away must never break the others
+            }
+        }
+    }
+
+    /** Applies 10 band gains in one place: engine, saved setting, preset name, and every visible EQ screen. */
+    static void eqApply(int[] gains, String name) {
+        Main M = M();
+        for (int i = 0; i < 10; i++) {
+            M.e.eq[i] = i < gains.length ? gains[i] : 0.0f;
+        }
+        M.e.eqVer++;
+        saveEq();
+        M.sp.edit().putString("eqn", name).apply();
+        eqChanged();
+    }
+
+    /** Resets the 10-band equalizer to flat (Home "Reset" button, Equalizer screen "Reset flat"). */
+    static void eqReset() {
+        eqApply(new int[10], "Flat");
+    }
+
     /** Loads user EQ presets. */
     static Map<String, int[]> userPresets() {
         LinkedHashMap linkedHashMap = new LinkedHashMap();
@@ -560,14 +611,16 @@ public class Scr {
         row.setGravity(16);
         row.addView(Y.t("10-BAND EQ", 14.0f, Y.INK, true), new LinearLayout.LayoutParams(0, -2, 1.0f));
         row.addView(Y.t("ENABLE ", 11.0f, Y.INK, true));
-        row.addView(new Ui.Tog(M, engine.eqOn, new Y.BoolCb() {
+        final Ui.Tog eqTog = new Ui.Tog(M, engine.eqOn, new Y.BoolCb() {
             @Override
             public void on(boolean z) {
                 engine.eqOn = z;
                 M.sp.edit().putBoolean("eqOn", z).apply();
                 engine.eqVer++;
+                Scr.eqChanged();
             }
-        }));
+        });
+        row.addView(eqTog);
         col3.addView(row);
         final TextView t = Y.t("PRESET: " + M.sp.getString("eqn", "Custom"), 12.0f, Y.LF, true);
         Y.lcd(t, 6.0f);
@@ -610,6 +663,7 @@ public class Scr {
                         M.sp.edit().putString("eqn", "Custom").apply();
                         t.setText("PRESET: Custom");
                         runnable.run();
+                        Scr.eqChanged();
                     }
                 }
             };
@@ -622,16 +676,17 @@ public class Scr {
         panel2.addView(col4);
         col2.addView(panel2, Y.lp(-1, -2, 8.0f));
         runnable.run();
+        // 10.9: UI-only refresher, also called when the Home equalizer changes something (and the other way round)
         final Runnable runnable2 = new java.lang.Runnable() { @Override public void run() {
             for (int i2 = 0; i2 < 10; i2++) {
                 vSliderArr[i2].set(engine.eq[i2]);
                 textViewArr[i2].setText(String.format("%+d", Integer.valueOf((int) engine.eq[i2])));
             }
-            engine.eqVer++;
-            Scr.saveEq();
+            eqTog.setOn(engine.eqOn);
             runnable.run();
             t.setText("PRESET: " + M.sp.getString("eqn", "Custom"));
         } };
+        Scr.eqBind(col, runnable2);
         LinearLayout row3 = Y.row();
         row3.addView(Y.gbtn("Load preset", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view) {
             final Map<String, int[]> userPresets = Scr.userPresets();
@@ -641,11 +696,7 @@ public class Scr {
                 @Override
                 public void on(int i2) {
                     int[] iArr = i2 < Scr.PN.length ? Scr.PV[i2] : (int[]) userPresets.get(arrayList.get(i2));
-                    for (int i3 = 0; i3 < 10; i3++) {
-                        engine.eq[i3] = iArr[i3];
-                    }
-                    M.sp.edit().putString("eqn", (String) arrayList.get(i2)).apply();
-                    runnable2.run();
+                    Scr.eqApply(iArr, (String) arrayList.get(i2));   // engine + saved values + this screen + the Home sliders
                 }
             });
         } }), new LinearLayout.LayoutParams(0, -2, 1.0f));
@@ -664,6 +715,7 @@ public class Scr {
                     Scr.storePresets(userPresets);
                     M.sp.edit().putString("eqn", str).apply();
                     t.setText("PRESET: " + str);
+                    Scr.eqChanged();
                     M.flash("PRESET SAVED");
                 }
             });
@@ -681,6 +733,7 @@ public class Scr {
                         Scr.storePresets(userPresets);
                         M.sp.edit().putString("eqn", str).apply();
                         t.setText("PRESET: " + str);
+                        Scr.eqChanged();
                     }
                 });
             } else {
@@ -699,16 +752,13 @@ public class Scr {
             Scr.storePresets(userPresets);
             M.sp.edit().putString("eqn", "Custom").apply();
             t.setText("PRESET: Custom");
+            Scr.eqChanged();
             M.flash("PRESET DELETED");
         } }), layoutParams2);
         LinearLayout.LayoutParams layoutParams3 = new LinearLayout.LayoutParams(0, -2, 1.0f);
         layoutParams3.leftMargin = dp(6.0f);
         row4.addView(Y.btn("Reset flat", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view) {
-            for (int i2 = 0; i2 < 10; i2++) {
-                engine.eq[i2] = 0.0f;
-            }
-            M.sp.edit().putString("eqn", "Flat").apply();
-            runnable2.run();
+            Scr.eqReset();
         } }), layoutParams3);
         col2.addView(row4, Y.lp(-1, -2, 8.0f));
         col2.addView(note("Need filters with frequency, gain and Q? Use DSP Studio -> Parametric EQ. This classic Equalizer is separate from the DSP Studio Graphic EQ."), Y.lp(-1, -2, 4.0f));
@@ -726,7 +776,7 @@ public class Scr {
         Ui.Panel panel = Y.panel(1, false);
         LinearLayout col3 = Y.col();
         // 10.2: Equalizer, Parametric EQ and DSP were removed from this list. The home-screen Equalizer is the only classic EQ; the Parametric EQ, the stereo DSP and the Graphic EQ live in the DSP Studio tab.
-        final String[][] strArr = {new String[]{"Audio output & USB DAC", "Bit-perfect, volume, device capabilities"}, new String[]{"Playback", "Sleep timer, gapless, focus"}, new String[]{"Analysis & visualization", "FFT size, peak-hold, reference tolerance"}, new String[]{"Library", "Rescan, hidden tracks, history"}, new String[]{"Appearance & performance", "Theme, 3D effects, profiles, refresh rate, reduce motion"}, new String[]{"Diagnostics", "Live CPU, memory, underruns, DSP time"}, new String[]{"DXD & large WAV", "352.8 kHz – 1.536 MHz, RF64 / BW64 / Wave64, badge, rate cap"}, new String[]{"About", "Version and what is (not) included"}, new String[]{"DAC Control Center", "Live DAC status, requested vs actual output, real controls, USB descriptors"}};
+        final String[][] strArr = {new String[]{"Audio output & USB DAC", "Bit-perfect, volume, device capabilities"}, new String[]{"Audio Lab", "Bit-perfect verification, signal path, clock drift, integrity, DSP recovery, DAC diagnostics"}, new String[]{"Playback", "Sleep timer, gapless, focus"}, new String[]{"Analysis & visualization", "FFT size, peak-hold, reference tolerance"}, new String[]{"Library", "Rescan, hidden tracks, history"}, new String[]{"Appearance & performance", "Theme, 3D effects, profiles, refresh rate, reduce motion"}, new String[]{"Diagnostics", "Live CPU, memory, underruns, DSP time"}, new String[]{"DXD & large WAV", "352.8 kHz – 1.536 MHz, RF64 / BW64 / Wave64, badge, rate cap"}, new String[]{"About", "Version and what is (not) included"}, new String[]{"DAC Control Center", "Live DAC status, requested vs actual output, real controls, USB descriptors"}};
         for (int i_ = 0; i_ < strArr.length; i_++) {
             final int i = i_;
             if (i > 0) {
@@ -734,7 +784,7 @@ public class Scr {
             }
             col3.addView(Y.rowNav(strArr[i][0], strArr[i][1], new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view) {
                 String name = strArr[i][0];
-                M.push(name.equals("Audio output & USB DAC") ? Scr.outScreen() : name.equals("Playback") ? Scr.playbackScreen() : name.equals("Analysis & visualization") ? Scr.analysisScreen() : name.equals("Library") ? Scr.libScreen() : name.equals("Appearance & performance") ? Scr.perfScreen() : name.equals("Diagnostics") ? Scr.diagScreen() : name.equals("DXD & large WAV") ? Dxd.settings() : name.equals("DAC Control Center") ? Dac.screen() : Scr.aboutScreen());
+                M.push(name.equals("Audio output & USB DAC") ? Scr.outScreen() : name.equals("Audio Lab") ? Lab.hub() : name.equals("Playback") ? Scr.playbackScreen() : name.equals("Analysis & visualization") ? Scr.analysisScreen() : name.equals("Library") ? Scr.libScreen() : name.equals("Appearance & performance") ? Scr.perfScreen() : name.equals("Diagnostics") ? Scr.diagScreen() : name.equals("DXD & large WAV") ? Dxd.settings() : name.equals("DAC Control Center") ? Dac.screen() : Scr.aboutScreen());
             } }));
         }
         panel.addView(col3);
@@ -1073,15 +1123,22 @@ public class Scr {
                 }
                 Th.flat = !z;
                 M.sp.edit().putBoolean("flat", Th.flat).commit();
+                Mo.themeFade = true;
                 M.recreate();
             }
-        }, "On: glossy bevelled buttons and panels. Off: flat 2D look in every theme (also stops the shine animation)."), col, t, Y.rowSwitch("Reduce motion", Ui.reduceMotion, new Y.BoolCb() {
+        }, "On: glossy bevelled buttons and panels (themed glass in every theme). Off: flat 2D look in every theme."), col, t, Y.rowSwitch("Reduce motion", Ui.reduceMotion, new Y.BoolCb() {
             @Override
             public void on(boolean z) {
                 Ui.reduceMotion = z;
                 M.sp.edit().putBoolean("rm", z).apply();
             }
-        }, "Disables screen transitions."), note("Audio always has priority over visuals: the analyser only runs while visible and never touches the audio thread."));
+        }, "Turns off every animation: screen and tab slides, sliding pills, switches and press effects."), Y.rowSwitch("Haptic feedback", Hp.enabled, new Y.BoolCb() {
+            @Override
+            public void on(boolean z) {
+                Hp.enabled = z;
+                M.sp.edit().putBoolean("haptic", z).apply();
+            }
+        }, "Soft vibration ticks on taps, switches, sliders and play / pause. Also follows Android's own touch-feedback setting."), note("Audio always has priority over visuals: the analyser only runs while visible and never touches the audio thread."));
     }
 
     /** Current display refresh text. */

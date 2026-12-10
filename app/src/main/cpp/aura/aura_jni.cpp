@@ -2,6 +2,7 @@
 #include <jni.h>
 #include <string>
 #include "aura_engine.h"
+#include "aura_labtest.h"
 
 using aura::Engine;
 using aura::GraphicLayout;
@@ -189,6 +190,22 @@ FN(jfloatArray, nLoudness)(JNIEnv* env, jclass, jfloatArray pcm, jint frames, ji
     env->SetFloatArrayRegion(out, 0, 4, r);
     return out;
 }
+
+// ---- 10.9 Audio Lab ----
+static jlongArray labArr(JNIEnv* env, const int64_t* v, int n) {
+    jlongArray a = env->NewLongArray(n);
+    if (a) { jlong t[32]; for (int i = 0; i < n && i < 32; i++) t[i] = (jlong)v[i]; env->SetLongArrayRegion(a, 0, n, t); }
+    return a;
+}
+FN(jlongArray, nProbe)(JNIEnv* env, jclass, jlong h) { int64_t v[aura::P_COUNT]; E(h)->core().probeSnapshot(v); return labArr(env, v, aura::P_COUNT); }
+FN(void, nProbeReset)(JNIEnv*, jclass, jlong h) { E(h)->core().probeReset(); }
+FN(void, nProbeEnable)(JNIEnv*, jclass, jlong h, jboolean on) { E(h)->core().setProbeEnabled(on); }
+FN(jlongArray, nGuard)(JNIEnv* env, jclass, jlong h) { int64_t v[aura::G_COUNT]; E(h)->core().guardSnapshot(v); return labArr(env, v, aura::G_COUNT); }
+FN(void, nGuardConfig)(JNIEnv*, jclass, jlong h, jboolean autoRecover) { E(h)->core().setAutoRecover(autoRecover); }
+FN(void, nResetDsp)(JNIEnv*, jclass, jlong h) { E(h)->core().requestDspReset(); }
+FN(jlongArray, nTimestamp)(JNIEnv* env, jclass, jlong h) { int64_t v[5]; E(h)->timestamp(v); return labArr(env, v, 5); }
+FN(jlongArray, nProbeSelfTest)(JNIEnv* env, jclass) { int64_t v[24] = {0}; aura::labtest::probeSelfTest(v, 24); return labArr(env, v, 24); }
+FN(jlongArray, nGuardSelfTest)(JNIEnv* env, jclass) { int64_t v[24] = {0}; aura::labtest::guardSelfTest(v, 24); return labArr(env, v, 24); }
 
 FN(jstring, nInfo)(JNIEnv* env, jclass, jlong h) { return env->NewStringUTF(E(h)->info().c_str()); }
 FN(jstring, nErrText)(JNIEnv* env, jclass, jint code) {

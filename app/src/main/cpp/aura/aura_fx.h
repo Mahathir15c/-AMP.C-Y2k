@@ -150,6 +150,8 @@ public:
         minG_.store(0.f); maxG_.store(0.f);
     }
     void set(const DynEqParams& p) { box_.post(p); }
+    // 10.9: clears detector / filter memory and the gain state (parameters are kept)
+    void resetState() { for (int i = 0; i < MAXB; i++) { st_[i].gdb = 0.f; st_[i].env = 0.f; std::memset(st_[i].dz, 0, sizeof(st_[i].dz)); std::memset(st_[i].pz, 0, sizeof(st_[i].pz)); } }
     void refresh() {
         DynEqParams old = cur_;
         if (box_.fetch(cur_)) {
