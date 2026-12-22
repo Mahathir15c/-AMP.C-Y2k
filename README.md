@@ -64,14 +64,6 @@ Output: `app/build/outputs/apk/debug/app-debug.apk`. On Windows use `gradlew.bat
 
 ## Sign a release APK with your own keystore
 
-Never commit a keystore or passwords. `keystore.properties`, `*.jks`, `*.keystore`, `*.p12` and `*.pem` are in `.gitignore`.
-
-1. Create a keystore (once): `keytool -genkeypair -v -keystore my-release-key.jks -alias myalias -keyalg RSA -keysize 3072 -validity 36500`
-2. Put it next to `settings.gradle`, copy `keystore.properties.example` to `keystore.properties` and fill in `storeFile`, `storePassword`, `keyAlias`, `keyPassword`.
-3. `./gradlew assembleRelease`
-4. Verify: `apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk`
-
-Without `keystore.properties` the release build still works but the APK is unsigned.
 
 ## Status
 
