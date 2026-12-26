@@ -392,8 +392,42 @@ static void testCore() {
     }
 }
 
+static void testIrLoader() {
+    // NaN, infinity and an out-of-float-range float64 become zero; normal samples are untouched
+    for (int bits : {32, 64}) {
+        const double in[5] = {0.5, NAN, INFINITY, bits == 64 ? 1e300 : -INFINITY, -0.25};
+        const uint32_t bytes = 5 * bits / 8;
+        std::vector<uint8_t> w(44 + bytes, 0);
+        auto put = [&](size_t o, uint32_t v, int n) { for (int i = 0; i < n; i++) w[o + i] = (uint8_t)(v >> (8 * i)); };
+        std::memcpy(&w[0], "RIFF", 4); put(4, 36 + bytes, 4); std::memcpy(&w[8], "WAVEfmt ", 8); put(16, 16, 4);
+        put(20, 3, 2); put(22, 1, 2); put(24, 48000, 4); put(28, 48000 * bits / 8, 4); put(32, bits / 8, 2); put(34, bits, 2);
+        std::memcpy(&w[36], "data", 4); put(40, bytes, 4);
+        for (int i = 0; i < 5; i++) {
+            if (bits == 32) { float f = (float)in[i]; std::memcpy(&w[44 + 4 * i], &f, 4); }
+            else std::memcpy(&w[44 + 8 * i], &in[i], 8);
+        }
+        IrData ir = parseWavIr(w.data(), w.size());
+        CHECK(ir.error.empty() && ir.ch.size() == 1 && ir.ch[0].size() == 5, "float%d parses", bits);
+        if (ir.ch.size() == 1 && ir.ch[0].size() == 5)
+            CHECK(ir.ch[0] == std::vector<float>({0.5f, 0.f, 0.f, 0.f, -0.25f}), "float%d bad values zeroed", bits);
+    }
+    // cutting the input before resampling gives the same first MAXIR samples, up and down
+    for (auto r : {std::pair<int, int>{8000, 768000}, {44100, 48000}, {96000, 44100}}) {
+        const size_t M = Convolver::MAXIR, need = (size_t)std::ceil((double)(M + 1) * r.first / r.second) + 32;
+        std::vector<float> x(need + 500);
+        for (size_t i = 0; i < x.size(); i++) x[i] = (float)std::sin(0.013 * i * i);
+        auto full = resampleSinc(x, r.first, r.second, true);
+        auto cut = resampleSinc(std::vector<float>(x.begin(), x.begin() + need), r.first, r.second, true);
+        CHECK(cut.size() > M && std::equal(cut.begin(), cut.begin() + M, full.begin()), "cut %d -> %d is identical", r.first, r.second);
+        IrData ir; ir.rate = r.first; ir.ch = {x};
+        Convolver c; auto info = c.load(ir, r.second, true, 0.f);
+        CHECK(info.ok && info.truncated && info.resampled && info.usedFrames == (int)M && info.irFrames == (int)x.size(),
+              "long IR %d -> %d: used %d of %d", r.first, r.second, info.usedFrames, info.irFrames);
+    }
+}
+
 int main() {
-    testFft(); testSpectrum(); testLoudness(); testNorm(); testLimiter(); testStereo(); testWavAndConv(); testCore();
+    testFft(); testSpectrum(); testLoudness(); testNorm(); testLimiter(); testStereo(); testWavAndConv(); testIrLoader(); testCore();
     printf("%d checks, %d failed\n", checks, fails);
     if (!fails) printf("ALL DSP TESTS PASSED\n");
     return fails ? 1 : 0;

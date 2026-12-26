@@ -105,6 +105,12 @@ public class LyrTest {
         r = LyrParse.read(ch(m4a("[00:01.00]" + UR.split("\n")[0])));
         ck(r != null && r.synced, "M4A synced Urdu");
 
+        // 11: [offset:] tag (positive = lyrics earlier), clamped at 0
+        r = LyrParse.fromText("[offset:+500]\n[00:10.00]a\n[00:00.30]b");
+        ck(r != null && r.synced && r.lines.get(0).ms == 0 && r.lines.get(1).ms == 9500, "LRC offset tag applied");
+        r = LyrParse.fromText("[offset:-250]\n[00:01.00]a");
+        ck(r != null && r.lines.get(0).ms == 1250, "LRC negative offset");
+
         // truncated / damaged
         byte[] f = flac("LYRICS=" + BN); byte[] cut = Arrays.copyOf(f, 60);
         ck(LyrParse.read(ch(cut)) == null, "truncated FLAC -> null, no exception");

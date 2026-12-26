@@ -1,5 +1,8 @@
 // 10.9 Audio Lab native tests: probe, guard, self-tests, overhead.
 #include "aura_labtest.h"
+#ifndef __has_feature
+#define __has_feature(x) 0
+#endif
 #include <chrono>
 #include <cstdio>
 #include <thread>
@@ -77,7 +80,13 @@ int main() {
             t[on] = acc / ((double)blocks * 960 / 192000.0);
         }
         printf("overhead per second of 192 kHz stereo F32: off %.2f ms, on %.2f ms (+%.2f%% of one core)\n", t[0] * 1000, t[1] * 1000, (t[1] - t[0]) * 100);
+#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer) || __has_feature(undefined_behavior_sanitizer)
+        // ASan/UBSan instrument every memory access, which inflates the measured render cost on its own; this run checks for
+        // correctness (see the thread-stress check above), not the real CPU budget, so it gets a looser, noise-tolerant ceiling.
+        CHECK(t[1] - t[0] < 0.20, "probe overhead < 20% of a core under ASan/UBSan instrumentation");
+#else
         CHECK(t[1] - t[0] < 0.05, "probe overhead < 5% of a core");
+#endif
     }
     if (fails) { printf("%d of %d LAB CHECKS FAILED\n", fails, checks); return 1; }
     printf("ALL LAB TESTS PASSED (%d checks)\n", checks);

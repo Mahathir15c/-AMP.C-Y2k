@@ -40,6 +40,12 @@ final class SigPath {
         Engine e = M.e;
         Engine.Out out = e.liveOut;
         Engine.T t = e.cur();
+        if (out != null && t != null && out.at instanceof UsbOut.Stream) {
+            s.add(new Stage("OUTPUT", out.mix ? 1 : 2, "DIRECT USB EXCLUSIVE", UsbOut.status()));
+            s.add(new Stage("AMP.C DSP", out.mix ? 1 : 2, out.mix ? "BYPASSED" : "ALLOWED",
+                    out.mix ? "decoded samples go to USB unchanged; player volume is not applied" : "EQ / effects that are on change the samples"));
+            return s;
+        }
         if (out == null || t == null) {
             s.add(new Stage("SOURCE", 0, "no stream", "Play a track to see its path."));
             return s;

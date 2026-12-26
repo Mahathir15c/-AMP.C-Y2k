@@ -40,6 +40,27 @@ FN(jint, nWriteFloats)(JNIEnv* env, jclass, jlong h, jfloatArray a, jint off, ji
     env->ReleasePrimitiveArrayCritical(a, p, JNI_ABORT);
     return (jint)(n * fb);
 }
+// OG70: run the render chain without an Oboe stream (USB exclusive output with DSP).
+FN(void, nConfigure)(JNIEnv*, jclass, jlong h, jint rate, jint ch) {
+    E(h)->core().configure(rate, ch, aura::F32, 200);
+    E(h)->core().setEof(true);                 // no priming wait: every block written is rendered at once
+    E(h)->core().setRunning(true, false);
+}
+FN(void, nProcess)(JNIEnv* env, jclass, jlong h, jfloatArray a, jint count) {
+    aura::Core& c = E(h)->core();
+    const size_t ch = (size_t)c.channels();
+    if (ch == 0 || count < 0 || count > env->GetArrayLength(a)) return;
+    jfloat* p = env->GetFloatArrayElements(a, nullptr);
+    if (!p) return;
+    for (size_t at = 0, total = (size_t)count / ch; at < total;) {
+        const size_t n = std::min<size_t>(total - at, 1024);
+        const size_t w = c.writeFrames((const uint8_t*)(p + at * ch), n);
+        if (w == 0) break;
+        c.render(p + at * ch, (int)w);
+        at += w;
+    }
+    env->ReleaseFloatArrayElements(a, p, 0);
+}
 FN(jint, nWriteBytes)(JNIEnv* env, jclass, jlong h, jbyteArray a, jint off, jint len) {
     Engine* e = E(h);
     size_t fb = e->core().frameBytes();
@@ -138,6 +159,28 @@ FN(void, nStereo)(JNIEnv*, jclass, jlong h, jfloat preDb, jfloat bal, jfloat wid
     p.preDb = preDb; p.balance = bal; p.width = width; p.crossfeed = xfeed;
     p.mono = mono; p.swap = swap; p.invL = invL; p.invR = invR;
     E(h)->core().stereo().set(p);
+}
+// 15.4 Stage: float[9 + 6 * 5] = [on, room, size, damp, spatial, listener x, y, z, yaw] + (x, y, z, gain, on) per source
+FN(void, nStage)(JNIEnv* env, jclass, jlong h, jfloatArray arr) {
+    float a[aura::StageParams::FLOATS];
+    jsize n = env->GetArrayLength(arr);
+    if (n < aura::StageParams::FLOATS) return;
+    env->GetFloatArrayRegion(arr, 0, aura::StageParams::FLOATS, a);
+    E(h)->core().stage().set(aura::StageParams::fromArray(a, aura::StageParams::FLOATS));
+}
+// 15.6 Reverb: float[13] = [on, mix, preMs, decay, size, damp, lowRt, diff, mod, early, width, lowCut, highCut]
+FN(void, nReverb)(JNIEnv* env, jclass, jlong h, jfloatArray arr) {
+    float a[aura::ReverbParams::FLOATS];
+    if (env->GetArrayLength(arr) < aura::ReverbParams::FLOATS) return;
+    env->GetFloatArrayRegion(arr, 0, aura::ReverbParams::FLOATS, a);
+    E(h)->core().reverb().set(aura::ReverbParams::fromArray(a, aura::ReverbParams::FLOATS));
+}
+// 15.6 8D: float[9] = [on, mode, period, radius, elev, amount, spread, dir, bassKeep]
+FN(void, nEight)(JNIEnv* env, jclass, jlong h, jfloatArray arr) {
+    float a[aura::EightParams::FLOATS];
+    if (env->GetArrayLength(arr) < aura::EightParams::FLOATS) return;
+    env->GetFloatArrayRegion(arr, 0, aura::EightParams::FLOATS, a);
+    E(h)->core().eight().set(aura::EightParams::fromArray(a, aura::EightParams::FLOATS));
 }
 FN(void, nVizInt)(JNIEnv*, jclass, jlong h, jboolean on) { E(h)->core().setVizInt(on); }
 FN(void, nSpecCfg)(JNIEnv*, jclass, jlong h, jint fft, jint bands) { E(h)->core().configureSpectrum(fft, bands); }

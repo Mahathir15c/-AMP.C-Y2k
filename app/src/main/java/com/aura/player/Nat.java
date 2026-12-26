@@ -25,6 +25,17 @@ final class Nat {
     // sample formats (aura::Fmt)
     static final int F32 = 0, I16 = 1, I24 = 2, I32 = 3;
 
+    // 18.6 AMP360 renderer (aura_a360_jni.cpp)
+    static native long nA360New(int rate, int ch, int mask);
+    static native void nA360Free(long h);
+    static native void nA360Reset(long h);
+    static native void nA360Params(long h, float immersion, float room, float bassDb);
+    static native void nA360Sources(long h, float[] p);
+    static native void nA360Process(long h, float[] in, float[] out, int frames);
+    static native boolean nA360Sofa(long h, String path);
+    static native void nA360Space(long h, int distance, float reverb, float size, float absorption, float yaw);
+    static native void nA360Levels(long h, float[] out12);
+
     static native long nCreate();
     static native void nDestroy(long h);
     static native int nOpen(long h, int rate, int ch, int fmt, int dev, int perf, int sharing, int ringMs, boolean strict);
@@ -50,6 +61,12 @@ final class Nat {
     static native void nNormGain(long h, float db);
     static native void nLimiter(long h, boolean on, float ceilDb, float relMs);
     static native void nStereo(long h, float preDb, float bal, float width, float xfeed, boolean mono, boolean swap, boolean invL, boolean invR);
+    /** 15.4 Stage: [on, room, size, damp, spatial, listener x, y, z, yaw] + (x, y, z, gain, on) for six sources. */
+    static native void nStage(long h, float[] p);
+    /** 15.6 Reverb: [on, mix, preMs, decay, size, damp, lowRt, diff, mod, early, width, lowCut, highCut]. */
+    static native void nReverb(long h, float[] p);
+    /** 15.6 8D: [on, mode, period, radius, elev, amount, spread, dir, bassKeep]. */
+    static native void nEight(long h, float[] p);
     static native void nVizInt(long h, boolean on);
     static native void nSpecCfg(long h, int fft, int bands);
     static native boolean nSpectrum(long h, float dt, float[] bars, float[] peaks);
@@ -134,4 +151,8 @@ final class Nat {
     /** Device-free self-tests of the real native path: {allOk, cases, passed, per-case 1/0 ...}. */
     static native long[] nProbeSelfTest();
     static native long[] nGuardSelfTest();
+
+    static native void nConfigure(long h, int rate, int ch);
+
+    static native void nProcess(long h, float[] a, int count);
 }

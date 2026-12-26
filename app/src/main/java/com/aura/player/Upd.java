@@ -72,14 +72,35 @@ final class Upd {
     private static boolean shownThisRun, receiverOn;
     private static long lastAuto;
 
-    /** 10.4: called from Main.onResume(); re-checks when the app comes back to the front after 10+ minutes. */
+    private static boolean fg, okThisRun;
+
+    static void onPause() {
+        fg = false;
+    }
+
+    /**
+     * 11: called from Main.onResume(). Shows the update dialog as soon as the app is in front when an update is known but has not
+     * been shown yet (e.g. the check finished while the app was in the background), retries a launch check that failed (no network
+     * at start), and re-checks after 10+ minutes away.
+     */
     static void onResume() {
+        fg = true;
         try {
             if (!auto() || Main.I == null) {
                 return;
             }
+            if (newer && !shownThisRun) {
+                H.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (fg && auto() && newer && !shownThisRun) {
+                            showDialog();
+                        }
+                    }
+                }, 600L);
+            }
             long now = android.os.SystemClock.elapsedRealtime();
-            if (lastAuto != 0 && now - lastAuto > 10L * 60_000L) {
+            if (lastAuto != 0 && (!okThisRun || now - lastAuto > 10L * 60_000L) && now - lastAuto > 20_000L) {
                 lastAuto = now;
                 check(false);
             }
@@ -89,8 +110,12 @@ final class Upd {
     private static Dialog dlg;
 
     // ------------------------------------------------------------------ prefs
+    // 12.2: kept here because Main.I is null once the screen is closed, while timers and threads can still be running
+    private static SharedPreferences prefs;
+    private static Runnable launchOffer, periodic;
+
     private static SharedPreferences sp() {
-        return Main.I.sp;
+        return prefs != null ? prefs : Main.I.sp;
     }
 
     static boolean auto() {
@@ -154,31 +179,39 @@ final class Upd {
     // ------------------------------------------------------------------ startup / schedule
     /** Called once from Main.init(): restores the cached result and schedules the delayed + periodic checks. */
     static void start() {
+        prefs = Main.I.sp;
+        // 12.2: start() runs again for every new screen (theme change, reopen): drop the old timers instead of stacking them
+        if (launchOffer != null) {
+            H.removeCallbacks(launchOffer);
+            H.removeCallbacks(periodic);
+        }
         sp().edit().remove("upd_snooze_code").remove("upd_snooze_until").apply();   // 10.4: a snooze never survives a restart
         loadCache();
         if (state == IDLE) {
             state = newer ? AVAILABLE : (lastChecked() > 0 ? UP_TO_DATE : IDLE);
         }
         // 10.4: an update known from the last check is offered again right away on every launch
-        H.postDelayed(new Runnable() {
+        launchOffer = new Runnable() {
             @Override
             public void run() {
-                if (auto() && newer && !shownThisRun) {
+                if (Main.I != null && auto() && newer && !shownThisRun) {
                     showDialog();
                 }
             }
-        }, 1800L);
+        };
+        H.postDelayed(launchOffer, 1800L);
         // 10.4: ask GitHub on every launch (a few seconds after start, never during the first frames); ETag makes this a cheap 304 when nothing changed
-        H.postDelayed(new Runnable() {
+        periodic = new Runnable() {
             @Override
             public void run() {
-                if (auto()) {
+                if (Main.I != null && auto()) {
                     lastAuto = android.os.SystemClock.elapsedRealtime();
                     check(false);
                 }
                 H.postDelayed(this, 3L * 3600_000L);   // and every 3 h while the app process lives
             }
-        }, 3000L);
+        };
+        H.postDelayed(periodic, 3000L);
     }
 
     private static void loadCache() {
@@ -268,6 +301,7 @@ final class Upd {
                     }
                     if (r.status == 404) {
                         sp().edit().putLong("upd_last", now).apply();
+                        okThisRun = true;
                         set(UP_TO_DATE, null);       // repository has no published release yet
                         return;
                     }
@@ -309,6 +343,7 @@ final class Upd {
     }
 
     private static void finishCheck(final boolean manual) {
+        okThisRun = true;
         if (newer) {
             set(state == DOWNLOADED ? DOWNLOADED : AVAILABLE, null);
             final long code = rel.versionCode;
@@ -728,8 +763,11 @@ final class Upd {
 
     // ------------------------------------------------------------------ the update dialog
     static void showDialog() {
-        if (rel == null || !newer || Main.I == null || Main.I.isFinishing()) {
+        if (rel == null || !newer || Main.I == null || Main.I.isFinishing() || Main.I.isDestroyed()) {
             return;
+        }
+        if (!fg && !shownThisRun) {
+            return;                              // 11: not in front yet: onResume() shows it the moment the app is visible
         }
         if (dlg != null && dlg.isShowing()) {
             return;

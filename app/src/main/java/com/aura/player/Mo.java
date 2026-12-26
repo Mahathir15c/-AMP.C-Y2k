@@ -98,9 +98,87 @@ final class Mo {
         private float cb;
         private boolean has;
         private ValueAnimator va;
+        private Drag drag;
+        private boolean dragging;
+        private float downX, downY;
+        private int hover = -1;
 
         Pill(Context c) {
             super(c);
+        }
+
+        /** 12.9: opt-in finger drag (bottom navigation only). */
+        interface Drag {
+            void hover(int idx);
+            void drop(int idx);
+        }
+
+        void setDrag(Drag d) {
+            this.drag = d;
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(android.view.MotionEvent e) {
+            if (this.drag == null) {
+                return false;
+            }
+            int action = e.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                this.downX = e.getX();
+                this.downY = e.getY();
+                this.dragging = false;
+            } else if (action == android.view.MotionEvent.ACTION_MOVE) {
+                float dx = Math.abs(e.getX() - this.downX);
+                if (dx > android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop() && dx > Math.abs(e.getY() - this.downY)) {
+                    this.dragging = true;
+                    this.hover = this.sel;
+                    if (this.va != null) {
+                        this.va.cancel();
+                        this.va = null;
+                    }
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                }
+            }
+            return this.dragging;
+        }
+
+        @Override
+        public boolean onTouchEvent(android.view.MotionEvent e) {
+            if (!this.dragging) {
+                return this.drag != null || super.onTouchEvent(e);
+            }
+            int action = e.getActionMasked();
+            View first = getChildAt(0), last = getChildAt(getChildCount() - 1);
+            if (action == android.view.MotionEvent.ACTION_MOVE) {
+                // the pill stays centred under the finger, within the first and last tab
+                float w = this.cr - this.cl;
+                float x = Math.max(first.getLeft() + w / 2, Math.min(last.getRight() - w / 2, e.getX()));
+                this.cl = x - w / 2;
+                this.cr = x + w / 2;
+                invalidate();
+                int i = under(x);
+                if (i != this.hover) {
+                    this.hover = i;
+                    performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                    this.drag.hover(i);
+                }
+            } else if (action == android.view.MotionEvent.ACTION_UP) {
+                this.dragging = false;
+                this.drag.drop(under((this.cl + this.cr) / 2));
+            } else if (action == android.view.MotionEvent.ACTION_CANCEL) {
+                this.dragging = false;
+                select(this.sel, true);
+            }
+            return true;
+        }
+
+        private int under(float x) {
+            for (int i = 0; i < getChildCount(); i++) {
+                if (x < getChildAt(i).getRight()) {
+                    return i;
+                }
+            }
+            return getChildCount() - 1;
         }
 
         void setPillDrawable(Drawable d) {
@@ -174,7 +252,7 @@ final class Mo {
         @Override
         protected void onLayout(boolean changed, int l, int t, int r, int b) {
             super.onLayout(changed, l, t, r, b);
-            if (this.va == null || !this.va.isRunning()) {
+            if (!this.dragging && (this.va == null || !this.va.isRunning())) {
                 snap();
             }
         }
@@ -294,23 +372,25 @@ final class Mo {
     }
 
     static void popOut(final View v, View under, final ViewGroup host, int w) {
+        final Runnable cleanup = new Runnable() {
+            @Override
+            public void run() {
+                if (v.getParent() == host) {
+                    host.removeView(v);
+                }
+            }
+        };
         try {
             v.animate().cancel();
             under.animate().cancel();
             v.animate().translationX(w).setStartDelay(0L).setDuration(d(320L)).setInterpolator(PUSH).withLayer()
-                    .withEndAction(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (v.getParent() == host) {
-                                host.removeView(v);
-                            }
-                        }
-                    }).start();
+                    .withEndAction(cleanup).start();
             under.animate().translationX(0.0f).setStartDelay(0L).setDuration(d(320L)).setInterpolator(PUSH).withLayer().start();
+            // og62: an animation that is cancelled (or never runs because the app was in the background) skips withEndAction,
+            // which left an invisible clickable screen on top. This timer always removes it.
+            v.postDelayed(cleanup, d(320L) + 250L);
         } catch (Throwable th) {
-            if (v.getParent() == host) {
-                host.removeView(v);
-            }
+            cleanup.run();
             under.setTranslationX(0.0f);
         }
     }
@@ -318,6 +398,57 @@ final class Mo {
     // ------------------------------------------------------------------------------------------------------------------------------
     // Small reveals
     // ------------------------------------------------------------------------------------------------------------------------------
+
+    private static final int KEY_ALPHA = 0x7f7f0a03;
+
+    /** 18.5: the cards of a page come in one after another. */
+    static void cascade(View page) {
+        if (!on()) {
+            return;
+        }
+        ViewGroup box = content(page);
+        if (box == null) {
+            return;
+        }
+        int shown = 0;
+        for (int i = 0; i < box.getChildCount() && shown < 12; i++) {
+            View c = box.getChildAt(i);
+            if (c.getVisibility() != View.VISIBLE) {
+                continue;
+            }
+            if (c.getTag(KEY_ALPHA) == null) {
+                c.setTag(KEY_ALPHA, c.getAlpha());      // the resting value, kept even if a run is cut short
+            }
+            c.animate().cancel();
+            c.setAlpha(0f);
+            c.setTranslationY(Y.dp(36f));
+            c.setScaleX(0.94f);
+            c.setScaleY(0.94f);
+            c.animate().alpha((Float) c.getTag(KEY_ALPHA)).translationY(0f).scaleX(1f).scaleY(1f)
+                    .setStartDelay(d(55L * shown++)).setDuration(d(440L)).setInterpolator(OUT).start();
+        }
+    }
+
+    /** The column inside the first scroll view (or the list itself). */
+    private static ViewGroup content(View v) {
+        if (v instanceof android.widget.AbsListView) {
+            return (ViewGroup) v;
+        }
+        if (v instanceof android.widget.ScrollView) {
+            ViewGroup s = (ViewGroup) v;
+            return s.getChildCount() > 0 && s.getChildAt(0) instanceof ViewGroup ? (ViewGroup) s.getChildAt(0) : null;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                ViewGroup found = content(g.getChildAt(i));
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
 
     /** Slides a view up a little while fading it in (mini player appearing, dialogs). */
     static void rise(View v, float fromDp, long ms) {

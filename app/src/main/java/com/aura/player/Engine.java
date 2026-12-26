@@ -193,7 +193,7 @@ public class Engine {
 
     static class Dec {
         boolean in;
-        MediaCodec mc;
+        Codec mc;
         int rate;
         String src;
         MediaExtractor ex = new MediaExtractor();
@@ -231,7 +231,8 @@ public class Engine {
             if (!string.equals("audio/raw")) {
                 mediaFormat.setInteger("pcm-encoding", 4);
             }
-            dec.mc = MediaCodec.createDecoderByType(string);
+            mediaFormat.setInteger("max-output-channel-count", 99);   // do not let the platform fold multichannel down
+            dec.mc = Codec.createDecoderByType(string);
             dec.mc.configure(mediaFormat, (Surface) null, (MediaCrypto) null, 0);
             dec.mc.start();
             return dec;
@@ -326,8 +327,18 @@ public class Engine {
         setPaused(!this.paused);
     }
 
+    /** 11.8: set when the USB DAC vanished: the old stream is dead, so the next resume opens a fresh one. */
+    volatile boolean reopen;
+
     /** Pauses or resumes. */
     public void setPaused(boolean z) {
+        if (!z && this.reopen) {
+            this.reopen = false;
+            if (!this.over) {
+                restart();
+                return;
+            }
+        }
         if (this.over && !z) {
             play(this.idx);
             return;
@@ -506,7 +517,6 @@ public class Engine {
 
     /** Index of the next track honoring shuffle/repeat, or -1. */
     int nextIdx(int i) {
-        int nextInt;
         int size = this.list.size();
         if (size == 0) {
             return -1;
@@ -515,13 +525,14 @@ public class Engine {
             return i;
         }
         if (!this.shuffle || size <= 1) {
+            this.shuf.off();
             return i + 1 < size ? i + 1 : this.repeat == 1 ? 0 : -1;
         }
-        do {
-            nextInt = this.rnd.nextInt(size);
-        } while (nextInt == i);
-        return nextInt;
+        return this.shuf.next(this.list, i, this.repeat == 1);   // og65: every song once per round, ends when repeat is off
     }
+
+    /** og65 shuffle order and play history. */
+    final Shuf<T> shuf = new Shuf<>();
 
     /** The current track. */
     public T cur() {
@@ -687,6 +698,16 @@ public class Engine {
     public void prev() {
         if (this.posMs > 3000) {
             seek(0L);
+        } else if (this.shuffle) {
+            // og65: with shuffle, Previous goes back to the song that was really played before, not to the one above it in the list
+            T back = this.shuf.previous(cur());
+            int bi = back == null ? -1 : this.list.indexOf(back);
+            if (bi >= 0) {
+                play(bi);
+            } else {
+                this.shuf.cancelBack();
+                seek(0L);
+            }
         } else {
             play(Math.max(0, this.idx - 1));
         }
@@ -713,6 +734,8 @@ public class Engine {
     public void play(final int i) {
         if (i >= 0 && i < this.list.size()) {
             if (focus()) {
+                this.reopen = false;
+                this.shuf.started(this.list.get(i));
                 this.idx = i;
                 this.paused = false;
                 this.over = false;
@@ -732,18 +755,72 @@ public class Engine {
                         try {
                             out.at.pauseNow();
                             out.at.flush();
+                    Amp360.reset();
                         } catch (Throwable e) {
                         }
                     }
+                    // 12.0: let a burst of skips settle, so only the last track opens a decoder and an output
+                    try {
+                        Thread.sleep(120L);
+                    } catch (InterruptedException ignored) {
+                    }
+                    // 12.1: the old decode thread can start one more blocking write AFTER the flush above. A paused output never
+                    // drains, so that write held LOCK forever: silence until the next skip flushed again. Keep flushing
+                    // whatever stream is live until this request owns LOCK.
+                    final boolean[] entered = {false};
+                    new Thread(new java.lang.Runnable() { @Override public void run() {
+                        while (true) {
+                            try {
+                                Thread.sleep(60L);
+                            } catch (InterruptedException ignored) {
+                            }
+                            synchronized (entered) {
+                                if (entered[0] || i2 != Engine.this.gen) {
+                                    return;
+                                }
+                                Out stuck = Engine.this.liveOut;
+                                if (stuck != null) {
+                                    try {
+                                        stuck.at.pauseNow();
+                                        stuck.at.flush();
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                            }
+                        }
+                    } }, "aura-unstick").start();
                     synchronized (Engine.LOCK) {
+                        synchronized (entered) {
+                            entered[0] = true;
+                        }
                         if (i2 != Engine.this.gen) {
                             return;   // 10.4: a newer tap already replaced this request (fast skipping no longer queues stale starts)
                         }
-                        try {
-                            z = Engine.this.decode(i, i2);
-                        } catch (Throwable th) {
-                            Engine.this.path = "Playback error: " + th;
-                            z = false;
+                        z = false;
+                        // 12.0: a decoder or output that is still being torn down can fail once; retry instead of going silent
+                        int at = i;
+                        for (int tries = 1; i2 == Engine.this.gen; tries++) {
+                            try {
+                                z = Engine.this.decode(at, i2);
+                                break;
+                            } catch (Throwable th) {
+                                Engine.this.path = "Playback error: " + th;
+                                if (tries >= 3 || i2 != Engine.this.gen) {
+                                    if (i2 == Engine.this.gen) {
+                                        Engine.this.paused = true;   // show Play, not a silent "playing"
+                                        Engine.this.reopen = true;
+                                    }
+                                    break;
+                                }
+                                at = Engine.this.idx;
+                                if (Engine.this.posMs > 0) {
+                                    Engine.this.seekMs = Engine.this.posMs;
+                                }
+                                try {
+                                    Thread.sleep(300L * tries);
+                                } catch (InterruptedException ignored) {
+                                }
+                            }
                         }
                     }
                     Engine.this.fire();
@@ -890,6 +967,61 @@ public class Engine {
         return i == 22 ? "32-bit" : i == 21 ? "24-bit" : i == 2 ? "16-bit" : "float32";
     }
 
+    /** og63: "44.1 kHz" style text. */
+    static String khzTxt(int hz) {
+        return hz % 1000 == 0 ? (hz / 1000) + " kHz" : String.format(java.util.Locale.US, "%.1f kHz", hz / 1000.0);
+    }
+
+    /** og63: the sample rates (kHz) at which this DAC offers Android's bit-perfect mixer, e.g. "44.1 / 48 / 96 kHz". */
+    String bpOffered(AudioDeviceInfo usb) {
+        try {
+            java.util.TreeSet<Integer> rates = new java.util.TreeSet<>();
+            for (AudioMixerAttributes a : this.am.getSupportedMixerAttributes(usb)) {
+                if (a.getMixerBehavior() == 1 && a.getFormat().getSampleRate() > 0) {
+                    rates.add(a.getFormat().getSampleRate());
+                }
+            }
+            StringBuilder sb = new StringBuilder();
+            for (int r : rates) {
+                if (sb.length() > 0) {
+                    sb.append(" / ");
+                }
+                sb.append(r % 1000 == 0 ? String.valueOf(r / 1000) : String.format(java.util.Locale.US, "%.1f", r / 1000.0));
+            }
+            return sb.length() == 0 ? "" : sb + " kHz";
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private String lastBpFlash = "";
+
+    /** og63: shows the bit-perfect result on screen when it changes (requested but not possible, or active). */
+    void bpAnnounce(boolean requested, boolean active, String note, int rate, int enc) {
+        final String msg;
+        if (active) {
+            msg = "BIT-PERFECT ON · " + bits(enc) + " · " + khzTxt(rate);
+        } else if (requested) {
+            msg = note;
+        } else {
+            lastBpFlash = "";
+            return;
+        }
+        if (msg == null || msg.equals(lastBpFlash)) {
+            return;
+        }
+        lastBpFlash = msg;
+        final String shown = msg.length() > 170 ? msg.substring(0, 167) + "..." : msg;
+        this.h.post(new java.lang.Runnable() { @Override public void run() {
+            try {
+                if (Main.I != null) {
+                    Main.I.flash(shown);
+                }
+            } catch (Throwable ignored) {
+            }
+        } });
+    }
+
     /** Creates the AudioTrack for a rate/channel layout. */
     /** 8.0: set while a DoP stream is opened; asks for the bit-perfect mixer even when the user switch is off. */
     volatile boolean forceBp = false;
@@ -902,6 +1034,37 @@ public class Engine {
         out.oc = i2;
         out.xa = (float) (1.0d - Math.exp((-4398.22971502571d) / i));
         this.bpNote = bpOn ? "" : "Not requested.";
+        // OG69: Direct USB Exclusive. On any failure the reason is kept and the Android path below is used, labelled as such.
+        if (UsbOut.enabled()) {
+            try {
+                UsbOut.Stream s = UsbOut.open(this.c, i, i2, bpOn);
+                out.at = s;
+                out.mix = bpOn;
+                out.enc = s.encoding();
+                out.engine = "AMP.C USB engine";
+                this.bpNote = bpOn ? "Direct USB Exclusive, DSP bypassed. Checked in software up to the USB packets; the DAC's analog output is not verified."
+                        : "Direct USB Exclusive with DSP allowed. Turn on bit-perfect for an untouched path.";
+                this.bitPerfectActive = out.mix;
+                s.setVolume(this.vol);
+                this.live = s;
+                this.liveOut = out;
+                s.play();
+                this.path = str + " · " + i + " Hz\n→ " + (bpOn ? "no processing" : "DSP") + "\n→ Direct USB Exclusive (Android mixer bypassed)";
+                return out;
+            } catch (Throwable t) {
+                UsbOut.reason = t.getMessage() == null ? t.toString() : t.getMessage();
+                UsbOut.releaseNow();
+                this.path = "";
+                final String why = UsbOut.reason;
+                this.h.post(() -> {
+                    if (Main.I != null) {
+                        Main.I.flash("USB EXCLUSIVE OFF: " + why);
+                    }
+                });
+            }
+        } else {
+            UsbOut.releaseNow();
+        }
         int i3 = i2 > 1 ? 12 : 4;
         AudioDeviceInfo usb = usb();
         out.usb = usb;
@@ -910,7 +1073,7 @@ public class Engine {
             str2 = "float32 → Android mixer";
         } else if (usb == null) {
             str2 = "float32 → Android mixer (bit-perfect needs a USB DAC)";
-            this.bpNote = "Requested, but no USB DAC is connected.";
+            this.bpNote = "Bit-perfect is not possible: no USB DAC is connected (the phone speaker and Bluetooth cannot be bit-perfect). Playing through Android's mixer.";
         } else {
             AudioMixerAttributes audioMixerAttributes = null;
             int i4 = -1;
@@ -928,9 +1091,39 @@ public class Engine {
                     }
                 }
             }
-            if (audioMixerAttributes == null || !this.am.setPreferredMixerAttributes(this.aa, usb, audioMixerAttributes)) {
-                str2 = "float32 → Android mixer (DAC has no bit-perfect mode at " + i + " Hz)";
-                this.bpNote = "Requested, but the DAC offers no bit-perfect mode at " + i + " Hz.";
+            boolean granted = false;
+            if (audioMixerAttributes != null) {
+                // og63: Android refuses the request while an older stream is still being torn down (gapless / track change) and applies an
+                // accepted request asynchronously. Retry a few times and wait until Android reports the new mixer before opening the stream.
+                final boolean bg = android.os.Looper.myLooper() != android.os.Looper.getMainLooper();
+                for (int attempt = 0; attempt < (bg ? 4 : 1) && !granted; attempt++) {
+                    if (attempt > 0) {
+                        try { Thread.sleep(90L); } catch (InterruptedException ie) { break; }
+                    }
+                    granted = this.am.setPreferredMixerAttributes(this.aa, usb, audioMixerAttributes);
+                }
+                if (granted && bg) {
+                    for (int w = 0; w < 20; w++) {
+                        AudioMixerAttributes now = null;
+                        try { now = this.am.getPreferredMixerAttributes(this.aa, usb); } catch (Throwable ignored) { }
+                        if (now != null && now.getFormat().getSampleRate() == i) {
+                            break;
+                        }
+                        try { Thread.sleep(20L); } catch (InterruptedException ie) { break; }
+                    }
+                }
+            }
+            if (audioMixerAttributes == null || !granted) {
+                String offered = bpOffered(usb);
+                if (audioMixerAttributes == null) {
+                    str2 = "float32 → Android mixer (DAC has no bit-perfect mode at " + i + " Hz)";
+                    this.bpNote = "Bit-perfect is not possible here: this DAC has no bit-perfect mode at " + khzTxt(i) + (i2 == 2 ? "" : " / " + i2 + " channel")
+                        + ". " + (offered.length() > 0 ? "It offers bit-perfect at: " + offered + ". " : "It offers no bit-perfect mode at all (Android or the DAC does not support it). ")
+                        + "Playing through Android's mixer instead.";
+                } else {
+                    str2 = "float32 → Android mixer (Android refused the bit-perfect request)";
+                    this.bpNote = "Bit-perfect was refused by Android for this stream (another app may be using the DAC). Playing through Android's mixer instead.";
+                }
             } else {
                 out.mix = true;
                 out.enc = audioMixerAttributes.getFormat().getEncoding();
@@ -951,7 +1144,7 @@ public class Engine {
             out.mix = false;
             out.enc = 4;
             int i6 = i2 > 1 ? 12 : 4;
-            this.bpNote = "Requested, but the DAC rejected the stream format.";
+            this.bpNote = "Bit-perfect failed: the DAC rejected the stream format. Playing through Android's mixer instead.";
             out.at = build(i, i6, out, usb);
             out.nativePeq = out.at.isNative() && ((Sink.Oboe) out.at).isFloat;
             str2 = "float32 → Android mixer (bit-perfect unavailable)";
@@ -966,6 +1159,7 @@ public class Engine {
             }
         }
         this.bitPerfectActive = out.mix;
+        bpAnnounce(this.bp, out.mix, this.bpNote, i, out.enc);
         out.at.setVolume(out.mix ? 1.0f : this.vol);
         this.live = out.at;
         this.liveOut = out;
@@ -1125,6 +1319,14 @@ public class Engine {
         byteBuffer.order(ByteOrder.LITTLE_ENDIAN);
         int i4 = bufferInfo.size / (bytes * i2);
         long nanoTime = System.nanoTime();
+        if (i2 > 2 && i3 == 2) {   // 18.6: every channel is used (before, only the first two were)
+            float[] all = new float[i4 * i2];
+            for (int k = 0; k < all.length; k++) {
+                all[k] = sample(byteBuffer, bufferInfo.offset + k * bytes, i);
+            }
+            writeRendered(out, Amp360.render(all, i2, this.srcMask, out.rate, null, 0), nanoTime);
+            return;
+        }
         float[] fArr = new float[i4 * i3];
         for (int i5 = 0; i5 < i4; i5++) {
             for (int i6 = 0; i6 < i3; i6++) {
@@ -1136,6 +1338,21 @@ public class Engine {
 
     /** DSP chain + output for interleaved float frames (shared by the MediaCodec and native-WAV paths). */
     void writeF(Out out, float[] fArr, int i3, long nanoTime) {
+        if (i3 == 2 && !out.mix) {
+            fArr = Amp360.stereo(fArr, out.rate);
+        }
+        writeOut(out, fArr, i3, nanoTime);
+    }
+
+    /** Stereo that AMP360 / the fold-down has already produced from a multichannel source. */
+    void writeRendered(Out out, float[] fArr, long nanoTime) {
+        writeOut(out, fArr, 2, nanoTime);
+    }
+
+    /** WAVE channel mask of the file being decoded, 0 = default for its channel count. */
+    volatile int srcMask;
+
+    private void writeOut(Out out, float[] fArr, int i3, long nanoTime) {
         if (this.eqOn && !out.mix) {   // 10.2: the home-screen (classic) Equalizer is independent of the DSP Studio Graphic EQ; each has its own switch
             eqRun(out, fArr, i3);
         }
@@ -1215,6 +1432,7 @@ public class Engine {
 
     /** Plays the track at index i and, when the next track needs a different decoder, chains into it. */
     boolean decode(int i, int gen) throws Exception {
+        Amp360.reset();
         while (true) {
             this.chainTo = -1;
             T cur = this.list.get(i);
@@ -1226,8 +1444,10 @@ public class Engine {
                     throw new Exception(ds.dst ? "DST-compressed DSDIFF is not supported (only uncompressed DSD)" : "This DSD file has no readable audio data");
                 }
                 z = decodeDsd(i, gen, ds);
+            } else if (Dxd.wantsNative(w)) {
+                z = decodeNative(i, gen, w);
             } else {
-                z = Dxd.wantsNative(w) ? decodeNative(i, gen, w) : decodeCodec(i, gen);
+                z = FfDec.wants(this.c, cur) ? decodeFf(i, gen) : decodeCodec(i, gen);
             }
             int nx = this.chainTo;
             if (nx < 0 || gen != this.gen || nx >= this.list.size()) {
@@ -1245,10 +1465,15 @@ public class Engine {
 
     /** 7.7: plays a RIFF/RF64/BW64/Wave64 master with the built-in reader (no MediaCodec), down-sampling only if the output cannot take the rate. */
     boolean decodeNative(int i, int gen, Wav w) throws Exception {
+        return decodeNative(i, gen, w, null);
+    }
+
+    /** src, when given, is read instead of the track's own file (AMP360 full-object ADM). */
+    boolean decodeNative(int i, int gen, Wav w, android.net.Uri src) throws Exception {
         boolean z = false;
         T cur = this.list.get(i);
         cur.pn = false;
-        ParcelFileDescriptor pfd = this.c.getContentResolver().openFileDescriptor(cur.u, "r");
+        ParcelFileDescriptor pfd = this.c.getContentResolver().openFileDescriptor(src != null ? src : cur.u, "r");
         Out out = null;
         try {
             FileChannel fc = new FileInputStream(pfd.getFileDescriptor()).getChannel();
@@ -1292,6 +1517,13 @@ public class Engine {
             int fr = Math.max(4096, w.rate / 25);
             fr -= fr % (1 << k);
             float[] buf = new float[fr * oc];
+            final boolean multi = w.ch > 2;
+            final Adm adm = multi ? Adm.load(fc, w) : null;
+            float[] all = multi ? new float[fr * w.ch] : null;
+            if (multi) {
+                this.path = this.path + "\n→ " + w.ch + " channels" + (adm != null ? ", ADM metadata: " + adm.beds + " bed + " + adm.objects + " objects" : "") + " → stereo / AMP360";
+                fire();
+            }
             while (true) {
                 if (gen != this.gen) {
                     z = false;
@@ -1317,10 +1549,12 @@ public class Engine {
                     }
                     out.at.pauseNow();
                     out.at.flush();
+                    Amp360.reset();
                     out.at.play();
                     this.posMs = j;
                 }
-                int n = rd.read(buf, fr, oc);
+                double atSec = (double) rd.position() / w.rate;
+                int n = multi ? rd.read(all, fr, w.ch) : rd.read(buf, fr, oc);
                 if (n <= 0) {
                     int indexOf = this.list.indexOf(cur);
                     int ni = nextIdx(indexOf >= 0 ? indexOf : i);
@@ -1330,6 +1564,9 @@ public class Engine {
                     z = true;
                     break;
                 }
+                if (multi) {
+                    buf = Amp360.render(Arrays.copyOf(all, n * w.ch), w.ch, w.chMask, w.rate, adm, atSec);
+                }
                 float[] data = buf;
                 int dn = n;
                 if (chain != null) {
@@ -1337,7 +1574,11 @@ public class Engine {
                     data = chain.result();
                 }
                 if (dn > 0) {
-                    writeF(out, Arrays.copyOf(data, dn * oc), oc, System.nanoTime());
+                    if (multi) {
+                        writeRendered(out, Arrays.copyOf(data, dn * oc), System.nanoTime());
+                    } else {
+                        writeF(out, Arrays.copyOf(data, dn * oc), oc, System.nanoTime());
+                    }
                 }
                 this.posMs = (rd.position() * 1000L) / w.rate;
             }
@@ -1397,6 +1638,8 @@ public class Engine {
             int mode = Dxd.sp().getInt("dsd_mode", 0);
             if (mode == 1) {
                 why = "PCM conversion is selected in Settings";
+            } else if (Fx.spatialOn()) {
+                why = "AMP360 / Stage / 8D / Reverb is on, so the DSD is converted to PCM to be processed";
             } else if (base > Dxd.cap()) {
                 why = "DoP needs " + Dxd.khz(base) + ", above the maximum output rate (" + Dxd.khz(Dxd.cap()) + ")";
             } else {
@@ -1507,6 +1750,7 @@ public class Engine {
                     }
                     out.at.pauseNow();
                     out.at.flush();
+                    Amp360.reset();
                     out.at.play();
                     this.posMs = j;
                 }
@@ -1573,6 +1817,247 @@ public class Engine {
         return b;
     }
 
+    /** 18.6: AC-3 / E-AC-3 / TrueHD through FFmpeg; the decoded bed goes to AMP360 (or a stereo fold-down). */
+    boolean decodeFf(int i, int gen) throws Exception {
+        boolean done = false;
+        T cur = this.list.get(i);
+        cur.pn = false;
+        Out out = null;
+        Amp360.levels = null;
+        Amp360.note = "";
+        if (Amp360.active()) {
+            Boolean r = decodeObjects(i, gen);
+            if (r != null) {
+                return r;
+            }
+        }
+        try (FfDec d = FfDec.open(this.c, cur.u)) {
+            if (d == null) {
+                throw new Exception("This Dolby Digital / TrueHD file cannot be decoded");
+            }
+            int oc = d.channels > 1 ? 2 : 1;
+            out = open(d.rate, oc, "DOLBY");
+            if (d.durationMs > 0) {
+                this.durMs = d.durationMs;
+                if (cur.dur <= 0) {
+                    cur.dur = d.durationMs;
+                }
+            }
+            this.srcMask = d.mask;
+            this.qual = Qual.of("EAC3", d.rate, 0);
+            int nl = this.path.indexOf('\n');
+            this.path = "FFmpeg decoder · " + d.channels + " ch bed · " + d.rate + " Hz"
+                    + (d.atmos ? "\n→ Atmos stream: the bed is rendered, the objects are not decoded" : "") + (nl >= 0 ? this.path.substring(nl) : "");
+            fire();
+            final int fr = 2048;
+            float[] buf = new float[fr * d.channels];
+            long frames = 0;
+            while (gen == this.gen) {
+                if (this.paused) {
+                    out.at.pause();
+                    while (this.paused && gen == this.gen) {
+                        Thread.sleep(40L);
+                    }
+                    if (gen != this.gen) {
+                        break;
+                    }
+                    out.at.play();
+                }
+                if (this.seekMs >= 0) {
+                    long j = this.seekMs;
+                    this.seekMs = -1L;
+                    if (d.seek(j)) {
+                        out.at.pauseNow();
+                        out.at.flush();
+                        Amp360.reset();
+                        out.at.play();
+                        frames = j * d.rate / 1000;
+                        this.posMs = j;
+                    }
+                }
+                int n = d.read(buf, fr);
+                if (n <= 0) {
+                    int at = this.list.indexOf(cur);
+                    int ni = nextIdx(at >= 0 ? at : i);
+                    if (ni >= 0 && ni < this.list.size()) {
+                        this.chainTo = ni;
+                    }
+                    done = true;
+                    break;
+                }
+                float[] data = Arrays.copyOf(buf, n * d.channels);
+                if (d.channels > 2) {
+                    writeRendered(out, Amp360.render(data, d.channels, d.mask, d.rate, null, 0), System.nanoTime());
+                } else {
+                    writeF(out, data, d.channels, System.nanoTime());
+                }
+                frames += n;
+                this.posMs = frames * 1000L / d.rate;
+            }
+            if (done && gen == this.gen) {
+                drain(out, gen);
+            }
+        } finally {
+            close(out);
+        }
+        return done;
+    }
+
+    /** 18.7: Atmos objects through oadec. Null = this file has no object programme (or no decoder): use the bed path. */
+    Boolean decodeObjects(int i, int gen) throws Exception {
+        T cur = this.list.get(i);
+        java.io.File bin = new java.io.File(this.c.getApplicationInfo().nativeLibraryDir, "libampoadec.so");
+        if (!bin.canExecute()) {
+            Amp360.note = "Object decoder is not in this build";
+            return null;
+        }
+        FfDec.Demux dm = FfDec.Demux.open(this.c, cur.u, 0);
+        if (dm == null) {
+            return null;
+        }
+        if (Amp360.fullObjects) {
+            Boolean r = decodeFullObjects(i, gen, bin, dm);
+            if (r != null) {
+                return r;
+            }
+            dm = FfDec.Demux.open(this.c, cur.u, 0);   // fall through to the live 7.1.4 render
+            if (dm == null) {
+                return null;
+            }
+        }
+        ObjStream s = null;
+        Out out = null;
+        try {
+            long total = 0;
+            try (FfDec info = FfDec.open(this.c, cur.u)) {
+                if (info == null) {
+                    return null;
+                }
+                total = info.durationMs;
+                this.srcMask = ObjStream.MASK;
+                final int rate = info.rate;
+                s = new ObjStream(bin, dm);
+                final float[] buf = new float[2048 * ObjStream.CHANNELS];
+                int n = s.read(buf);
+                if (n <= 0) {
+                    Amp360.note = s.message();
+                    Amp360.log("Object decoder: " + Amp360.note);
+                    return null;
+                }
+                out = open(rate, 2, "DOLBY");
+                if (total > 0) {
+                    this.durMs = total;
+                    if (cur.dur <= 0) {
+                        cur.dur = total;
+                    }
+                }
+                this.qual = Qual.of("EAC3", rate, 0);
+                String label = "ATMOS OBJECTS → 7.1.4 → 360";
+                int nl = this.path.indexOf('\n');
+                this.path = "oadec object decoder · 7.1.4 render · " + rate + " Hz\n→ AMP360 binaural" + (nl >= 0 ? this.path.substring(nl) : "");
+                fire();
+                long frames = 0;
+                while (gen == this.gen) {
+                    if (this.paused) {
+                        out.at.pause();
+                        while (this.paused && gen == this.gen) {
+                            Thread.sleep(40L);
+                        }
+                        if (gen != this.gen) {
+                            break;
+                        }
+                        out.at.play();
+                    }
+                    if (this.seekMs >= 0) {   // restart the decoder at the new place
+                        long j = this.seekMs;
+                        this.seekMs = -1L;
+                        s.close();
+                        dm.close();
+                        dm = FfDec.Demux.open(this.c, cur.u, j);
+                        if (dm == null) {
+                            throw new Exception("Seek failed");
+                        }
+                        s = new ObjStream(bin, dm);
+                        out.at.pauseNow();
+                        out.at.flush();
+                        Amp360.reset();
+                        out.at.play();
+                        frames = j * rate / 1000;
+                        this.posMs = j;
+                        n = s.read(buf);
+                    }
+                    if (n <= 0) {
+                        int at = this.list.indexOf(cur);
+                        int ni = nextIdx(at >= 0 ? at : i);
+                        if (ni >= 0 && ni < this.list.size()) {
+                            this.chainTo = ni;
+                        }
+                        drain(out, gen);
+                        return true;
+                    }
+                    writeRendered(out, Amp360.objects(Arrays.copyOf(buf, n * ObjStream.CHANNELS), rate, label), System.nanoTime());
+                    frames += n;
+                    this.posMs = frames * 1000L / rate;
+                    n = s.read(buf);
+                }
+                return false;
+            }
+        } finally {
+            if (s != null) {
+                s.close();
+            }
+            if (dm != null) {
+                dm.close();
+            }
+            Amp360.levels = null;
+            if (out != null) {
+                close(out);
+            }
+        }
+    }
+
+    /** Every object at its own OAMD position: export ADM with oadec, then play it through the ADM renderer. Null = fall back. */
+    Boolean decodeFullObjects(int i, int gen, java.io.File bin, FfDec.Demux dm) throws Exception {
+        T cur = this.list.get(i);
+        // one file per playback: a cancelled, still running export must never delete or overwrite the next track's file
+        java.io.File[] old = this.c.getCacheDir().listFiles((d, n) -> n.startsWith("amp360obj"));
+        if (old != null) for (java.io.File f : old) f.delete();
+        java.io.File base = new java.io.File(this.c.getCacheDir(), "amp360obj" + gen);
+        java.io.File wav = new java.io.File(base.getPath() + ".wav");
+        try {
+            long ms;
+            try (FfDec info = FfDec.open(this.c, cur.u)) {
+                ms = info == null ? 0 : info.durationMs;
+            }
+            long need = (ms > 0 ? ms / 1000 : 600) * 48000L * 32 * 3;   // up to 32 tracks of 24-bit 48 kHz
+            if (this.c.getCacheDir().getUsableSpace() < need + (200L << 20)) {
+                Amp360.log("Full objects need " + (need >> 20) + " MB free; using live 7.1.4");
+                return null;
+            }
+            Amp360.log("Preparing all objects…");
+            long t0 = System.currentTimeMillis();
+            String error = ObjStream.exportAdm(bin, dm, base, () -> gen != this.gen);
+            if (gen != this.gen) {
+                return false;
+            }
+            Wav w = null;
+            if (error == null) {
+                try (FileInputStream in = new FileInputStream(wav)) {
+                    w = Wav.parse(in.getChannel());
+                }
+            }
+            if (w == null) {
+                Amp360.log("Full objects failed (" + (error == null ? "unreadable ADM" : error) + "); using live 7.1.4");
+                return null;
+            }
+            Amp360.log("Objects ready in " + (System.currentTimeMillis() - t0) / 1000 + " s · " + w.ch + " tracks");
+            return decodeNative(i, gen, w, android.net.Uri.fromFile(wav));
+        } finally {
+            dm.close();
+            wav.delete();
+        }
+    }
+
     boolean decodeCodec(int i, int gen) throws Exception {
         boolean z = false;
         T cur = this.list.get(i);
@@ -1607,6 +2092,7 @@ public class Engine {
                     if (out != null) {
                         out.at.pauseNow();
                         out.at.flush();
+                    Amp360.reset();
                         out.at.play();
                     }
                     this.posMs = j;
@@ -1630,6 +2116,8 @@ public class Engine {
                     dec.ch = outputFormat.getInteger("channel-count");
                     dec.pe = outputFormat.containsKey("pcm-encoding") ? outputFormat.getInteger("pcm-encoding") : 2;
                     dec.oc = dec.ch > 1 ? 2 : 1;
+                    // Android channel masks are the WAVE mask shifted by two bits
+                    this.srcMask = outputFormat.containsKey("channel-mask") ? outputFormat.getInteger("channel-mask") >>> 2 : 0;
                     if (gen == this.gen) {
                         this.qual = Qual.of(dec.src, dec.rate, Qual.lossyName(dec.src) != null ? 0 : declaredBits(cur, dec));
                     }
@@ -1667,7 +2155,8 @@ public class Engine {
                             z = true;
                             break;
                         }
-                        if (Dxd.wantsNative(Dxd.probe(this.c, this.list.get(ni))) || Dxd.probeDsd(this.c, this.list.get(ni)) != null) {
+                        if (Dxd.wantsNative(Dxd.probe(this.c, this.list.get(ni))) || Dxd.probeDsd(this.c, this.list.get(ni)) != null
+                                || FfDec.wants(this.c, this.list.get(ni))) {
                             this.chainTo = ni; // next track needs the native reader: finish this one, then chain
                             z = true;
                             break;

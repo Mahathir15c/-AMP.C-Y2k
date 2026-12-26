@@ -161,7 +161,7 @@ public class Pl {
                 }
                 final Engine.T t = (Engine.T) list.get(i2);
                 h.title.setText(t.title);
-                h.sub.setText(t.artist + ((t.album.length() <= 0 || i != 0) ? "" : " · " + t.album));
+                h.sub.setText((Main.sortM == 3 || Main.fmtF != 0) && i == 0 ? Fmt.label(t) + " · " + t.artist : t.artist + ((t.album.length() <= 0 || i != 0) ? "" : " · " + t.album));
                 h.dur.setText(t.dur > 0 ? M.fmt(t.dur) : "");
                 M.setArt(h.art, t, 160);
                 if (i == 1) {
@@ -1330,6 +1330,138 @@ public class Pl {
     }
 
     /** Home screen. */
+    /** 18.6: the AMP360 switch and style on the Home screen. */
+    static View amp360Card(final Main M, final Engine engine) {
+        Ui.Panel panel = Y.panel(3, true);
+        LinearLayout col = Y.col();
+        col.setPadding(dp(10.0f), dp(12.0f), dp(10.0f), dp(12.0f));
+        LinearLayout head = Y.row();
+        head.setGravity(16);
+        head.addView(Y.t("AMP360 SPATIAL", 14.0f, Y.LF, true), new LinearLayout.LayoutParams(0, -2, 1.0f));
+        final TextView state = Y.t(Amp360.on ? "ON " : "OFF ", 11.0f, Y.LF, true);
+        head.addView(state);
+        head.addView(new Ui.Tog(M, Amp360.on, new Y.BoolCb() {
+            @Override
+            public void on(boolean z) {
+                state.setText(z ? "ON " : "OFF ");
+                Amp360.set(z, Amp360.preset);
+                if (z && !Nat.ok) {
+                    M.flash("AMP360 NEEDS THE NATIVE ENGINE");
+                } else if (z && engine.bp) {
+                    M.flash("TURN BIT-PERFECT OFF TO HEAR AMP360");
+                }
+            }
+        }));
+        col.addView(head);
+        // the header opens and closes the section; everything else goes into the body
+        final View title = head.getChildAt(0);
+        final LinearLayout outer = col;
+        col = Y.col();
+        final LinearLayout body = col;
+        final Runnable fold = new Runnable() { @Override public void run() {
+            boolean open = M.sp.getBoolean("a360_open", false);
+            body.setVisibility(open ? android.view.View.VISIBLE : android.view.View.GONE);
+            ((TextView) title).setText(open ? "AMP360 SPATIAL  \u25BE" : "AMP360 SPATIAL  \u25B8");
+        } };
+        head.setMinimumHeight(dp(40.0f));
+        head.setOnClickListener(new android.view.View.OnClickListener() { @Override public void onClick(android.view.View v) {
+            M.sp.edit().putBoolean("a360_open", !M.sp.getBoolean("a360_open", false)).apply();
+            fold.run();
+        } });
+        fold.run();
+        outer.addView(body);
+        HeadTracker.watch(M);
+        col.addView(Y.seg(Amp360.PRESETS, Amp360.preset, new Y.IntCb() {
+            @Override
+            public void on(int i) {
+                Amp360.set(Amp360.on, i);
+            }
+        }), Y.lp(-1, -2, 8.0f));
+        LinearLayout hrtf = Y.row();
+        hrtf.addView(Y.btn("Load HRTF (.sofa)", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View v) {
+            android.content.Intent pick = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+            pick.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+            pick.setType("*/*");
+            M.startActivityForResult(pick, 11);
+        } }));
+        TextView builtin = Y.btn("Built-in", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View v) {
+            Amp360.setSofa(null);
+        } });
+        hrtf.addView(builtin);
+        ((LinearLayout.LayoutParams) builtin.getLayoutParams()).leftMargin = dp(8.0f);
+        col.addView(hrtf, Y.lp(-1, -2, 8.0f));
+        final TextView[] o = new TextView[5];
+        final Runnable names = new Runnable() { @Override public void run() {
+            o[0].setText("Distance: " + Amp360.DISTANCES[Amp360.distance]);
+            o[1].setText("Room: " + Amp360.ROOMS[Amp360.room]);
+            o[2].setText("Head: " + (Amp360.headTrack ? "On" : "Off"));
+            o[4].setText("Objects: " + (Amp360.fullObjects ? "Full" : "Live"));
+        } };
+        for (int k = 0; k < 5; k++) {
+            final int which = k;
+            o[k] = Y.btn(k == 3 ? "Recentre" : "", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View v) {
+                if (which == 3) {
+                    HeadTracker.recentre();
+                    return;
+                }
+                Amp360.options(which == 0 ? (Amp360.distance + 1) % 3 : Amp360.distance, which == 1 ? (Amp360.room + 1) % 3 : Amp360.room,
+                        which == 2 ? !Amp360.headTrack : Amp360.headTrack, which == 4 ? !Amp360.fullObjects : Amp360.fullObjects);
+                names.run();
+            } });
+        }
+        names.run();
+        int[][] rows = {{0, 1}, {2, 3}, {4}};
+        final View[] headRow = new View[1];
+        for (int[] ids : rows) {
+            LinearLayout line = Y.row();
+            for (int k = 0; k < ids.length; k++) {
+                line.addView(o[ids[k]]);
+                if (k > 0) ((LinearLayout.LayoutParams) o[ids[k]].getLayoutParams()).leftMargin = dp(8.0f);
+            }
+            col.addView(line, Y.lp(-1, -2, 6.0f));
+            if (ids[0] == 2) {
+                headRow[0] = line;
+                line.setVisibility(android.view.View.GONE);
+            }
+        }
+        final TextView info = Y.line("", 11.0f, -6567078, true);
+        col.addView(info, Y.lp(-1, -2, 6.0f));
+        final TextView detail = Y.t("", 11.0f, Y.LF, false);
+        detail.setTypeface(android.graphics.Typeface.MONOSPACE);
+        col.addView(detail, Y.lp(-1, -2, 4.0f));
+        M.ticks.add(new java.lang.Runnable() { @Override public void run() {
+            String s = !Amp360.on ? "For headphones / IEMs" : engine.bp ? "Bypassed: bit-perfect is on" : Amp360.source.length() > 0 ? Amp360.source : "Ready";
+            if (!s.contentEquals(info.getText())) {
+                info.setText(s);
+            }
+            StringBuilder d = new StringBuilder("HRTF: ").append(Amp360.hrtfState);
+            int tracker = HeadTracker.available() ? android.view.View.VISIBLE : android.view.View.GONE;
+            if (headRow[0].getVisibility() != tracker) {
+                headRow[0].setVisibility(tracker);
+            }
+            if (Amp360.note.length() > 0) {
+                d.append("\nObjects not used: ").append(Amp360.note);
+            }
+            float[] l = Amp360.levels;
+            if (l != null) {   // virtual speaker feeds of the renderer
+                String[] n = {"L  ", "R  ", "C  ", "Lss", "Rss", "Lrs", "Rrs", "Ltf", "Rtf", "Ltr", "Rtr", "LFE"};
+                for (int c = 0; c < l.length; c++) {
+                    int bars = (int) Math.max(0, Math.min(20, (20 * Math.log10(l[c] + 1e-9) + 60) / 3));
+                    d.append('\n').append(n[c]).append(' ');
+                    for (int k = 0; k < bars; k++) {
+                        d.append('|');
+                    }
+                }
+            }
+            d.append(Amp360.logText());
+            if (!d.toString().contentEquals(detail.getText())) {
+                detail.setText(d);
+            }
+        } });
+        panel.addView(outer);
+        return panel;
+    }
+
     static View home() {
         final Main M = M();
         final Engine engine = M.e;
@@ -1475,8 +1607,58 @@ public class Pl {
         ((LinearLayout.LayoutParams) resetBtn.getLayoutParams()).leftMargin = dp(8.0f);
         row5.addView(resetBtn);
         col5.addView(row5, Y.lp(-1, -2, 8.0f));
+        // 11.9: Parametric EQ switch on Home, so it no longer needs a trip through DSP
+        LinearLayout peqRow = Y.row();
+        peqRow.setGravity(16);
+        peqRow.addView(Y.t("PARAMETRIC EQ", 12.0f, Y.LF, true), new LinearLayout.LayoutParams(0, -2, 1.0f));
+        final TextView peqState = Y.t(Px.on ? "ON " : "OFF ", 11.0f, Y.LF, true);
+        peqRow.addView(peqState);
+        final Ui.Tog peqTog = new Ui.Tog(M, Px.on, new Y.BoolCb() {
+            @Override
+            public void on(boolean z) {
+                peqState.setText(z ? "ON " : "OFF ");
+                new Px.Sw(0).on(z);
+            }
+        });
+        peqRow.addView(peqTog);
+        TextView peqEdit = Y.btn("Edit", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view2) {
+            M.push(Peq.screen());
+        } });
+        ((LinearLayout.LayoutParams) peqEdit.getLayoutParams()).leftMargin = dp(8.0f);
+        peqRow.addView(peqEdit);
+        col5.addView(peqRow, Y.lp(-1, -2, 10.0f));
+        // 12.5: Bluetooth shortcut, shown only while a Bluetooth output is connected
+        final TextView btBtn = Y.btn("Bluetooth", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view2) {
+            M.push(BtUi.screen());
+        } });
+        btBtn.setSingleLine(true);
+        btBtn.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        btBtn.setVisibility(android.view.View.GONE);
+        col5.addView(btBtn, Y.lp(-1, -2, 8.0f));
+        M.ticks.add(new java.lang.Runnable() { @Override public void run() {
+            int vis = Bt.connected() ? android.view.View.VISIBLE : android.view.View.GONE;
+            if (btBtn.getVisibility() != vis) {
+                btBtn.setVisibility(vis);
+            }
+            if (Bt.connected()) {
+                String s = Bt.name() + (Bt.codecName().length() > 0 ? " · " + Bt.codecName() : "") + "  ›";
+                if (!s.contentEquals(btBtn.getText())) {
+                    btBtn.setText(s);
+                }
+            }
+        } });
+        // keeps the switch right when Parametric EQ is changed on its own screen or by loading a profile
+        final boolean[] peqShown = {Px.on};
+        M.ticks.add(new java.lang.Runnable() { @Override public void run() {
+            if (peqShown[0] != Px.on) {
+                peqShown[0] = Px.on;
+                peqTog.setOn(Px.on);
+                peqState.setText(Px.on ? "ON " : "OFF ");
+            }
+        } });
         panel3.addView(col5);
         col2.addView(panel3, Y.lp(-1, -2, 8.0f));
+        col2.addView(amp360Card(M, engine), Y.lp(-1, -2, 8.0f));
         Scr.eqBind(col, new java.lang.Runnable() { @Override public void run() {
             for (int i7 = 0; i7 < 10; i7++) {
                 vSliderArr[i7].set(engine.eq[i7]);

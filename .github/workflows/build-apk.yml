@@ -1,0 +1,79 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'amp360-**' ]
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Pinned versions (tools/versions.env)
+        run: grep -E '^[A-Z_]+=' tools/versions.env >> "$GITHUB_ENV"
+      - name: SDK, NDK, CMake, packages
+        run: |
+          set -o pipefail
+          SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SM" --licenses > /dev/null || true
+          "$SM" "platforms;android-$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;$ANDROID_NDK_VERSION" "cmake;$CMAKE_VERSION"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg clang lld libandroid-json-org-java zlib1g-dev
+          pip install onnx==1.24.0 numpy scipy soundfile matplotlib
+      - name: Rust toolchain and Android targets
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup target add --toolchain "$RUST_VERSION" aarch64-linux-android x86_64-linux-android
+          rustc +"$RUST_VERSION" --version
+          rustup target list --toolchain "$RUST_VERSION" --installed
+      - name: Host tests
+        run: |
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-$ANDROID_PLATFORM/android.jar" python3 tools/run_host_tests.py host-test-report.md
+      - name: Signing key (your key from secrets, otherwise a temporary test key)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > ci.jks
+          else
+            echo "::warning::No KEYSTORE_B64 secret: signing with a temporary test key (will not install over your AMP.C)"
+            STORE_PASSWORD=android; KEY_ALIAS=aura; KEY_PASSWORD=android
+            keytool -genkeypair -keystore ci.jks -alias aura -storepass android -keypass android -dname "CN=AMP.C CI test" -keyalg RSA -keysize 2048 -validity 10000
+          fi
+          printf 'storeFile=ci.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+      - name: Native decoders (librempeg, oadec)
+        run: |
+          NDK="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
+          for abi in arm64-v8a x86_64; do
+            FFMPEG_SRC="$RUNNER_TEMP/librempeg" bash tools/ffmpeg/build_ffmpeg.sh app/src/main/cpp/ffmpeg/$abi "$NDK" $abi
+            OADEC_SRC="$RUNNER_TEMP/oadec" bash tools/oadec/build_oadec.sh app/src/main/jniLibs/$abi/libampoadec.so "$NDK" $abi
+          done
+      - name: Android release build
+        run: |
+          set -o pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon --console=plain assembleRelease 2>&1 | tee build_log.txt
+      - name: Check native libraries in the APK
+        run: |
+          python3 tools/verify_apk.py app/build/outputs/apk/release/*.apk apk-check-report.md
+          sha256sum app/build/outputs/apk/release/*.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: AMP.C-apk, path: app/build/outputs/apk/release/*.apk, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-and-reports
+          path: |
+            host-test-report.md
+            apk-check-report.md
+            build_log.txt
+            app/src/main/cpp/ffmpeg/*/*.log

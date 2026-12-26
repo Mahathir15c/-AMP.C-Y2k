@@ -463,9 +463,19 @@ final class LyrParse {
         }
     };
 
+    private static final Pattern OFFSET = Pattern.compile("(?im)^\\s*\\[offset:\\s*([+-]?\\d{1,6})\\s*\\]");
+
     static Result fromText(String text) {
         String[] raw = text.split("\n", -1);
         List<Line> sy = new ArrayList<>();
+        long shift = 0;                         // 11: the standard LRC [offset:+500] tag (positive = lyrics come earlier)
+        Matcher om = OFFSET.matcher(text);
+        if (om.find()) {
+            try {
+                shift = Long.parseLong(om.group(1).replace("+", ""));
+            } catch (NumberFormatException ignored) {
+            }
+        }
         for (String s : raw) {
             Matcher m = LRC.matcher(s);
             if (!m.matches()) {
@@ -479,7 +489,7 @@ final class LyrParse {
                 if (fr != null) {
                     ms += fr.length() == 1 ? Long.parseLong(fr) * 100 : fr.length() == 2 ? Long.parseLong(fr) * 10 : Long.parseLong(fr);
                 }
-                sy.add(new Line(ms, body));
+                sy.add(new Line(Math.max(0L, ms - shift), body));
             }
         }
         if (!sy.isEmpty()) {

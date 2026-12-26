@@ -97,8 +97,17 @@ final class Fx {
     }
 
     // ---------------------------------------------------------------- persistence
+    /** 15.6: true when Stage, 8D or Reverb is on. DSD then plays as PCM, because DoP is bit-perfect and cannot be processed. */
+    static boolean spatialOn() {
+        return Amp360.on || master && (Stage.on || Eight.on || ReverbFx.on);
+    }
+
     static void load(SharedPreferences sp) {
         try {
+            Amp360.load(sp);
+            Stage.load(sp);
+            Eight.load(sp);
+            ReverbFx.load(sp);
             master = sp.getBoolean("fx_master", true);
             geqOn = sp.getBoolean("fx_geq_on", false);
             geqMode = sp.getInt("fx_geq_mode", 10);
@@ -222,6 +231,9 @@ final class Fx {
         Nat.nDynEq(h, dOn && m, 4, b);
         Nat.nLimiter(h, limOn && m, limCeil, limRel);
         Nat.nConvEnable(h, convOn && m);
+        Stage.send(h, m);
+        Eight.send(h, m);
+        ReverbFx.send(h, m);
     }
 
     static File irFile() {
@@ -643,6 +655,13 @@ final class Fx {
         body.addView(Scr.note("Order in the native engine: normalisation gain, Graphic EQ, Parametric EQ, Convolution, stereo DSP, Saturation, Dynamic EQ, Compressor, true-peak limiter, volume. "
                 + "Lit blocks are active. Without the native engine (AudioTrack fallback) only the Parametric EQ and the home-screen Equalizer / stereo DSP run. The home-screen Equalizer is a separate classic EQ and runs independently of the Graphic EQ."), com.aura.player.Y.lp(-1, -2, 8f));
 
+        body.addView(com.aura.player.Y.btn("STEM Lab (offline 4-stem separation)", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                M.push(StemLab.screen());
+            }
+        }), com.aura.player.Y.lp(-1, -2, 8f));
+
         rebuild[0] = new Runnable() {
             @Override
             public void run() {
@@ -653,6 +672,9 @@ final class Fx {
                         {"AutoEQ / headphone correction", "Import AutoEQ text into the Parametric EQ"},
                         {"FIR convolution", convOn ? (convName.length() > 0 ? convName : "on") : "off - load a WAV impulse response"},
                         {"Spatial / crossfeed / stereo", "Crossfeed, width, balance, mono, swap, polarity"},
+                        {"Reverb", ReverbFx.on ? ReverbFx.PRESETS[ReverbFx.preset] + ", " + String.format(Locale.US, "%.1f s decay, mix %.0f%%", ReverbFx.decay, ReverbFx.mix * 100f) : "off - FDN room / hall / plate / cathedral"},
+                        {"8D audio", Eight.on ? Eight.MODES[Eight.mode] + ", " + String.format(Locale.US, "%.1f s per turn", Eight.period) : "off - the sound orbits your head"},
+                        {"Stage (3D spatial room)", Stage.on ? "on - 6 movable sources, " + (Stage.retro ? "retro" : "modern") + " view" : "off - place the sound in a 3D room"},
                         {"Dynamic EQ", dOn ? "on" : "off - 4 bands"},
                         {"Compressor", cOn ? String.format(Locale.US, "%.0f dB, %.1f:1", cThr, cRatio) : "off"},
                         {"Limiter & saturation", (limOn ? "true-peak " + String.format(Locale.US, "%.1f", limCeil) + " dB" : "limiter off") + (sOn ? ", saturation on" : "")},
@@ -665,8 +687,21 @@ final class Fx {
                     list.addView(com.aura.player.Y.rowNav(rows[i][0], rows[i][1], new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
-                            View s = i == 0 ? geqScreen() : i == 1 ? Peq.screen() : i == 2 ? autoEqScreen() : i == 3 ? convScreen() : i == 4 ? Scr.dspScreen() : i == 5 ? dynEqScreen()
-                                    : i == 6 ? compScreen() : i == 7 ? limScreen() : Rec.screen();
+                            View s;
+                            switch (i) {
+                                case 0: s = geqScreen(); break;
+                                case 1: s = Peq.screen(); break;
+                                case 2: s = autoEqScreen(); break;
+                                case 3: s = convScreen(); break;
+                                case 4: s = Scr.dspScreen(); break;
+                                case 5: s = ReverbFx.screen(); break;
+                                case 6: s = Eight.screen(); break;
+                                case 7: s = Stage.screen(); break;
+                                case 8: s = dynEqScreen(); break;
+                                case 9: s = compScreen(); break;
+                                case 10: s = limScreen(); break;
+                                default: s = Rec.screen(); break;
+                            }
                             M.push(s);
                         }
                     }));

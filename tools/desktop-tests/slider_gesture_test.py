@@ -57,6 +57,7 @@ public class Harness {
 STUBS = {
  "android/view/MotionEvent.java": "package android.view;\npublic class MotionEvent { public static final int ACTION_DOWN=0, ACTION_UP=1, ACTION_MOVE=2, ACTION_CANCEL=3;\n public int a; public float x,y; public MotionEvent(int a,float x,float y){this.a=a;this.x=x;this.y=y;}\n public int getActionMasked(){return a;} public float getX(){return x;} public float getY(){return y;} }\n",
  "android/view/ViewConfiguration.java": "package android.view;\npublic class ViewConfiguration { public static ViewConfiguration get(Object c){return new ViewConfiguration();} public int getScaledTouchSlop(){return 21;} }\n",
+ "com/aura/player/Hp.java": "package com.aura.player;\nfinal class Hp { static void tick(Object v){} }\n",
  "com/aura/player/Main.java": "package com.aura.player;\npublic class Main { public static Main I = new Main(); public float d = 2.625f; }\n",
 }
 tmp = tempfile.mkdtemp(prefix="slidertest_")

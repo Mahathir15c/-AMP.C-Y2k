@@ -66,6 +66,8 @@ public class Main extends Activity {
     public static Main I;
     public static int libMode;
     public static int sortM;
+    static int fmtF;
+    private android.widget.HorizontalScrollView fmtBar;
     public static int tab;
     boolean backOn;
     OnBackInvokedCallback bc;
@@ -104,9 +106,9 @@ public class Main extends Activity {
     public final Map<String, List<String>> pls = new LinkedHashMap();
     public final Map<String, List<Engine.T>> albums = new TreeMap(String.CASE_INSENSITIVE_ORDER);
     public final Map<String, List<Engine.T>> artists = new TreeMap(String.CASE_INSENSITIVE_ORDER);
-    View[] pages = new View[5];
-    TextView[] navT = new TextView[5];
-    ImageView[] navI = new ImageView[5];
+    View[] pages = new View[7];
+    TextView[] navT = new TextView[7];
+    ImageView[] navI = new ImageView[7];
     final List<View> stack = new ArrayList();
     final List<Runnable> ticks = new ArrayList();
     final List<Runnable> refreshers = new ArrayList();
@@ -193,7 +195,7 @@ public class Main extends Activity {
                 if ("vnd.android.document/directory".equals(string3)) {
                     addFolder(uri, string, i + 1, set);
                     query = query;
-                } else if (string3.startsWith("audio/") || Dxd.looksWav(string2) || Dsd.looksDsd(string2)) {
+                } else if (string3.startsWith("audio/") || Dxd.looksWav(string2) || Dsd.looksDsd(string2) || FfDec.looks(string2)) {
                     Uri buildDocumentUriUsingTree = DocumentsContract.buildDocumentUriUsingTree(uri, string);
                     String uri2 = buildDocumentUriUsingTree.toString();
                     if (!set.contains(uri2)) {
@@ -377,6 +379,7 @@ public class Main extends Activity {
     protected void onCreate(Bundle bundle) {
         super.onCreate(bundle);
         I = this;
+        YtSession.source = YtAuth::cookie;
         Crash.install(this);
         try {
             init();
@@ -456,6 +459,7 @@ public class Main extends Activity {
         load(this.fav, "fav");
         load(this.hidden, "hid");
         loadList(this.recent, "rec");
+        Bt.start(this);   // 12.5: after the saved EQ is loaded, so a headphone profile can apply on top
         loadPls();
         getWindow().setBackgroundDrawable(new ColorDrawable(-7432044));
         build();
@@ -507,6 +511,12 @@ public class Main extends Activity {
         }
     }
 
+    @Override
+    protected void onPause() {
+        super.onPause();
+        Upd.onPause();
+    }
+
     /** Refreshes UI state. */
     @Override
     protected void onResume() {
@@ -516,6 +526,15 @@ public class Main extends Activity {
         }
         showWhatsNew62();
         Upd.onResume();
+        sweepOverlay();
+        if (this.h != null) {
+            // og62: restart the UI tick if the system dropped it while the app was in the background
+            this.h.removeCallbacks(this.tick);
+            this.h.post(this.tick);
+            this.h.postDelayed(new Runnable() { @Override public void run() {
+                sweepOverlay();
+            } }, 450L);
+        }
     }
 
     @Override
@@ -528,6 +547,11 @@ public class Main extends Activity {
                 } catch (Throwable th) {
                 }
             }
+            return;
+        }
+        if (i == 7) {
+            Bt.update();
+            Bt.readCodec();
             return;
         }
         scan();
@@ -825,7 +849,14 @@ public class Main extends Activity {
     /** Sorts tracks by the current sort mode. */
     public List<Engine.T> sorted(List<Engine.T> list) {
         ArrayList arrayList = new ArrayList(list);
-        if (sortM == 1) {
+        if (sortM == 3) {
+            Collections.sort(arrayList, new Comparator<Engine.T>() {
+                @Override
+                public int compare(Engine.T t, Engine.T t2) {
+                    return Integer.compare(Fmt.kbps(t2), Fmt.kbps(t));
+                }
+            });
+        } else if (sortM == 1) {
             Collections.sort(arrayList, new Comparator<Engine.T>() {
                 @Override
                 public int compare(Engine.T t, Engine.T t2) {
@@ -946,8 +977,10 @@ public class Main extends Activity {
         this.pages[0] = Pl.home();
         this.pages[1] = libraryPage();
         this.pages[2] = Scr.analyze();
-        this.pages[3] = Fx.studio();
-        this.pages[4] = Scr.settings();
+        this.pages[3] = StreamUi.page();
+        this.pages[4] = Fx.studio();
+        this.pages[5] = Scr.settings();
+        this.pages[6] = AiUi.page();
         for (View view : this.pages) {
             this.body.addView(view, new FrameLayout.LayoutParams(-1, -1));
         }
@@ -991,23 +1024,47 @@ public class Main extends Activity {
         Y.silver(this.nav, 0.0f);
         navPill.setPillDrawable(Y.gd(new int[]{Y.G1, Y.G2, Y.G3}, 10.0f, Y.GD, true));
         this.nav.setPadding(Y.dp(6.0f), Y.dp(5.0f), Y.dp(6.0f), Y.dp(5.0f));
-        String[] strArr = {"Home", "Library", "Analyze", "DSP", "Settings"};
-        String[] strArr2 = {"ic_home", "ic_lib", "ic_wave", "ic_sliders", "ic_gear"};
-        for (int i_ = 0; i_ < 5; i_++) {
+        String[] strArr = {"Home", "Library", "Analyze", "Stream", "DSP", "Settings", "AI"};
+        String[] strArr2 = {"ic_home", "ic_lib", "ic_wave", "ic_stream", "ic_sliders", "ic_gear", "ic_ai"};
+        for (int i_ = 0; i_ < 7; i_++) {
             final int i = i_;
             LinearLayout col2 = Y.col();
             col2.setGravity(1);
             col2.setPadding(0, Y.dp(6.0f), 0, Y.dp(5.0f));
-            this.navI[i] = Y.ic(strArr2[i], 24, Y.INK);
-            this.navT[i] = Y.t(strArr[i], 11.0f, Y.INK, true);
+            this.navI[i] = Y.ic(strArr2[i], 22, Y.INK);
+            this.navT[i] = Y.t(strArr[i], 9.0f, Y.INK, true);
+            this.navT[i].setSingleLine(true);
+            this.navT[i].setLetterSpacing(0.0f);
+            this.navT[i].setGravity(android.view.Gravity.CENTER_HORIZONTAL);
             col2.addView(this.navI[i]);
-            col2.addView(this.navT[i], Y.lp(-2, -2, 2.0f));
+            col2.addView(this.navT[i], Y.lp(-1, -2, 4.0f));
             col2.setOnClickListener(new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view2) {
                 Main.this.show(i);
             } });
             this.nav.addView(col2, new LinearLayout.LayoutParams(0, -2, 1.0f));
         }
+        navPill.setDrag(new Mo.Pill.Drag() {
+            @Override
+            public void hover(int i) {
+                Mo.iconPop(Main.this.navI[i], !Ui.reduceMotion);
+            }
+
+            @Override
+            public void drop(int i) {
+                if (i == Main.tab) {
+                    ((Mo.Pill) Main.this.nav).select(i, true);
+                } else {
+                    Main.this.show(i);
+                }
+            }
+        });
         this.shell.addView(this.nav);
+        this.nav.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                fitNavLabels();
+            }
+        });
         this.root.addView(this.shell, new FrameLayout.LayoutParams(-1, -1));
         this.ov = new FrameLayout(this);
         this.root.addView(this.ov, new FrameLayout.LayoutParams(-1, -1));
@@ -1027,6 +1084,7 @@ public class Main extends Activity {
             }
         });
         setContentView(this.root);
+        fastestRefresh();
         show(tab);
         registerBack();
         if (Mo.themeFade) {
@@ -1035,9 +1093,53 @@ public class Main extends Activity {
         }
     }
 
+    /** One shared size for all seven labels: the largest (up to 9sp) at which the longest one fits its tab on one line. */
+    private void fitNavLabels() {
+        float max = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 9f, getResources().getDisplayMetrics());
+        float size = max;
+        for (TextView label : this.navT) {
+            int room = label.getWidth() - Y.dp(3.0f);
+            if (room <= 0) {
+                return;
+            }
+            android.graphics.Paint paint = new android.graphics.Paint(label.getPaint());
+            paint.setTextSize(max);
+            float wide = paint.measureText(label.getText().toString().toUpperCase(java.util.Locale.US));
+            if (wide > room) {
+                size = Math.min(size, max * room / wide);
+            }
+        }
+        final float fit = size;
+        this.nav.post(new Runnable() {
+            @Override
+            public void run() {
+                for (TextView label : navT) {
+                    if (Math.abs(label.getTextSize() - fit) > 0.5f) {
+                        label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, fit);
+                    }
+                }
+            }
+        });
+    }
+
+    /** 18.5: ask for the screen's highest refresh rate so motion is as smooth as the panel allows. */
+    private void fastestRefresh() {
+        try {
+            float best = 0f;
+            for (android.view.Display.Mode mode : getDisplay().getSupportedModes()) {
+                best = Math.max(best, mode.getRefreshRate());
+            }
+            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.preferredRefreshRate = best;
+            getWindow().setAttributes(lp);
+        } catch (Throwable ignored) {
+            // keeps the system's choice
+        }
+    }
+
     /** Final state of the tab pages: only the current one is visible and every page is back at rest (no offset, full alpha). */
     void settlePages() {
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 7; i++) {
             View v = this.pages[i];
             if (i == tab) {
                 v.setVisibility(0);
@@ -1055,8 +1157,11 @@ public class Main extends Activity {
         final int from = tab;
         boolean z = i != from;
         tab = i;
+        if (from == 6 && z) {
+            AiUi.leave();
+        }
         boolean anim = z && !Ui.reduceMotion;
-        for (int i2 = 0; i2 < 5; i2++) {
+        for (int i2 = 0; i2 < 7; i2++) {
             Th.tc(this.navT[i2], Y.INK);
             Mo.iconPop(this.navI[i2], i2 == i && !Ui.reduceMotion);
         }
@@ -1065,7 +1170,8 @@ public class Main extends Activity {
             Mo.swapPages(this.pages[from], this.pages[i], i > from ? 1 : -1, this.scrW, new java.lang.Runnable() { @Override public void run() {
                 Main.this.settlePages();
             } });
-            for (int i3 = 0; i3 < 5; i3++) {
+            Mo.cascade(this.pages[i]);
+            for (int i3 = 0; i3 < 7; i3++) {
                 if (i3 != from && i3 != i) {
                     this.pages[i3].setVisibility(8);
                 }
@@ -1088,6 +1194,91 @@ public class Main extends Activity {
         this.stack.add(view);
         if (!Ui.reduceMotion) {
             Mo.pushIn(view, under, this.scrW);
+            Mo.cascade(view);
+        }
+    }
+
+    /**
+     * og62: swaps the top screen for a freshly built one with NO slide animation. Screens that rebuild themselves (8D, Reverb,
+     * the Stream queue) used to pop() and push(), so every tap replayed two slide animations and, with fast taps, left several
+     * half-finished screens stacked on top of each other (the glitch, and sometimes an invisible layer that swallowed taps).
+     * The scroll position is kept, so a preset change does not jump back to the top.
+     */
+    public void replaceTop(final View nv) {
+        if (this.stack.isEmpty()) {
+            push(nv);
+            return;
+        }
+        final View old = this.stack.get(this.stack.size() - 1);
+        int sy = 0;
+        android.widget.ScrollView osv = findScroll(old);
+        if (osv != null) {
+            sy = osv.getScrollY();
+        }
+        old.animate().cancel();
+        Y.silver(nv, 0.0f);
+        nv.setBackground(Y.g(new int[]{Y.S2, -7432044}, 0.0f, 0));
+        nv.setClickable(true);
+        int idx = this.ov.indexOfChild(old);
+        this.ov.removeView(old);
+        this.ov.addView(nv, idx >= 0 ? idx : this.ov.getChildCount(), new FrameLayout.LayoutParams(-1, -1));
+        this.stack.set(this.stack.size() - 1, nv);
+        nv.setTranslationX(0.0f);
+        nv.setAlpha(1.0f);
+        final android.widget.ScrollView nsv = findScroll(nv);
+        final int fy = sy;
+        if (nsv != null && fy > 0) {
+            nsv.post(new Runnable() { @Override public void run() {
+                nsv.scrollTo(0, fy);
+            } });
+        }
+    }
+
+    private static android.widget.ScrollView findScroll(View v) {
+        if (v instanceof android.widget.ScrollView) {
+            return (android.widget.ScrollView) v;
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                android.widget.ScrollView r = findScroll(g.getChildAt(i));
+                if (r != null) {
+                    return r;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * og62: after coming back to the app, any layer on the overlay that is no longer in the back stack (a screen whose slide-out
+     * was interrupted) is removed, and every screen is put back at rest. An orphan layer is clickable and covers the app, which
+     * looks exactly like a frozen app where no button works.
+     */
+    void sweepOverlay() {
+        try {
+            for (int i = this.ov.getChildCount() - 1; i >= 0; i--) {
+                View c = this.ov.getChildAt(i);
+                if (!this.stack.contains(c)) {
+                    c.animate().cancel();
+                    this.ov.removeViewAt(i);
+                }
+            }
+            for (int i = 0; i < this.stack.size(); i++) {
+                View c = this.stack.get(i);
+                c.animate().cancel();
+                c.setTranslationX(0.0f);
+                c.setAlpha(1.0f);
+            }
+            if (this.shell != null) {
+                this.shell.animate().cancel();
+                if (this.stack.isEmpty()) {
+                    this.shell.setTranslationX(0.0f);
+                }
+            }
+            this.bkView = null;
+            this.bkUnder = null;
+        } catch (Throwable ignored) {
         }
     }
 
@@ -1169,6 +1360,9 @@ public class Main extends Activity {
         if (!this.stack.isEmpty()) {
             pop();
             return;
+        }
+        if (tab == 3 && StreamUi.back()) {
+            return;   // 14.7: one step up inside Stream first
         }
         if (tab != 0) {
             show(0);
@@ -1293,11 +1487,11 @@ public class Main extends Activity {
         row.setPadding(Y.dp(4.0f), Y.dp(8.0f), Y.dp(4.0f), 0);
         this.libCount = Y.t("", 12.0f, Y.INK2, true);
         row.addView(this.libCount, new LinearLayout.LayoutParams(0, -2, 1.0f));
-        final TextView btn = Y.btn(new String[]{"Sort: A–Z", "Sort: Recent", "Sort: Longest"}[sortM], null);
+        final TextView btn = Y.btn(new String[]{"Sort: A–Z", "Sort: Recent", "Sort: Longest", "Sort: Bitrate"}[sortM], null);
         btn.setOnClickListener(new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view) {
-            Main.sortM = (Main.sortM + 1) % 3;
+            Main.sortM = (Main.sortM + 1) % 4;
             Main.this.sp.edit().putInt("sort", Main.sortM).apply();
-            btn.setText(new String[]{"Sort: A–Z", "Sort: Recent", "Sort: Longest"}[Main.sortM]);
+            btn.setText(new String[]{"Sort: A–Z", "Sort: Recent", "Sort: Longest", "Sort: Bitrate"}[Main.sortM]);
             Main.this.renderLib();
         } });
         row.addView(btn);
@@ -1307,6 +1501,26 @@ public class Main extends Activity {
         ((LinearLayout.LayoutParams) btn2.getLayoutParams()).leftMargin = Y.dp(6.0f);
         row.addView(btn2);
         col2.addView(row);
+        LinearLayout chips = Y.row();
+        final TextView[] chip = new TextView[Fmt.NAMES.length];
+        for (int i = 0; i < chip.length; i++) {
+            final int k = i;
+            chip[k] = Y.btn(Fmt.NAMES[k], new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view) {
+                Main.fmtF = k;
+                for (int j = 0; j < chip.length; j++) {
+                    chip[j].setAlpha(j == k ? 1.0f : 0.55f);
+                }
+                Main.this.renderLib();
+            } });
+            chip[k].setAlpha(k == fmtF ? 1.0f : 0.55f);
+            chips.addView(chip[k]);
+            ((LinearLayout.LayoutParams) chip[k].getLayoutParams()).rightMargin = Y.dp(6.0f);
+        }
+        this.fmtBar = new android.widget.HorizontalScrollView(this);
+        this.fmtBar.setHorizontalScrollBarEnabled(false);
+        this.fmtBar.setPadding(Y.dp(4.0f), Y.dp(6.0f), Y.dp(4.0f), Y.dp(4.0f));
+        this.fmtBar.addView(chips);
+        col2.addView(this.fmtBar);
         col.addView(col2);
         this.libBox = new FrameLayout(this);
         LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(-1, 0, 1.0f);
@@ -1329,6 +1543,9 @@ public class Main extends Activity {
                 str = libMode == 1 ? this.albums.size() + " ALBUMS" : libMode == 2 ? this.artists.size() + " ARTISTS" : this.pls.size() + " PLAYLISTS";
             }
             textView.setText(str);
+            if (this.fmtBar != null) {
+                this.fmtBar.setVisibility(libMode == 0 ? android.view.View.VISIBLE : android.view.View.GONE);
+            }
             if (!permOk() || (this.lib.isEmpty() && libMode == 0)) {
                 TextView t = Y.t(!permOk() ? "Allow audio access to see your music.\nTap here to grant it." : "No songs found.\nUse + Files to add audio.", 15.0f, Y.INK, true);
                 t.setGravity(17);
@@ -1348,7 +1565,22 @@ public class Main extends Activity {
                     return;
                 }
             }
-            this.libBox.addView(Pl.songList(sorted(this.lib), 0, null), new FrameLayout.LayoutParams(-1, -1));
+            List<Engine.T> shownList = this.lib;
+            if (fmtF != 0 || sortM == 3) {
+                Fmt.probe(this, this.lib, new Runnable() { @Override public void run() {
+                    Main.this.renderLib();
+                } });
+                if (fmtF != 0) {
+                    shownList = new ArrayList<>();
+                    for (Engine.T t : this.lib) {
+                        if (Fmt.match(t, fmtF)) {
+                            shownList.add(t);
+                        }
+                    }
+                    textView.setText(shownList.size() + " SONGS");
+                }
+            }
+            this.libBox.addView(Pl.songList(sorted(shownList), 0, null), new FrameLayout.LayoutParams(-1, -1));
         }
     }
 
@@ -1367,6 +1599,12 @@ public class Main extends Activity {
         Uri data;
         if (i == 7) {
             Dxd.onWriteGranted(i2 == -1);
+            return;
+        }
+        if (i == 11) {   // 18.7: AMP360 custom HRTF (.sofa)
+            if (i2 == -1 && intent != null && intent.getData() != null) {
+                Amp360.importSofa(this, intent.getData());
+            }
             return;
         }
         if (i == 9) {   // 10.0: convolution impulse response
@@ -1603,5 +1841,19 @@ public class Main extends Activity {
         }
         sb.append("\nSource:   ").append(t.u);
         Y.msg("TRACK INFORMATION", sb.toString());
+    }
+
+    /** OG69: Android's volume keys cannot reach a DAC that AMP.C has claimed, so they set the DAC level while the app is open. */
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent ev) {
+        int k = ev.getKeyCode();
+        if ((k == android.view.KeyEvent.KEYCODE_VOLUME_UP || k == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) && UsbOut.active()) {
+            if (ev.getAction() == android.view.KeyEvent.ACTION_DOWN) {
+                UsbOut.setVolumeDb(UsbOut.volumeDb() + (k == android.view.KeyEvent.KEYCODE_VOLUME_UP ? 2f : -2f));
+                flash("USB DAC " + Math.round(UsbOut.volumeDb()) + " dB");
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(ev);
     }
 }

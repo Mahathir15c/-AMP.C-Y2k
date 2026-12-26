@@ -1,0 +1,9 @@
+{
+  "format": "ampc-registry",
+  "version": 1,
+  "name": "Example list",
+  "addons": [
+    {"id": "org.example.myfiles", "name": "My Files", "description": "Music from my own server", "url": "https://music.example.com/addon", "protocol": "ampc-http", "minApp": 71},
+    {"id": "org.example.navidrome", "name": "My Navidrome", "description": "Subsonic-compatible server", "url": "https://navidrome.example.com", "protocol": "subsonic"}
+  ]
+}

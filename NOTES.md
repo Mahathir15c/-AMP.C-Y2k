@@ -314,3 +314,14 @@ Press feedback is one touch observer (`Mo.track`) - it never consumes events. Vi
 - Inside `View` subclasses write `com.aura.player.Y` (plain `Y` resolves to `View.Y`).
 - EQ sync: `Scr.EQ_SYNC` + `eqBind / eqChanged / eqApply / eqReset`; Home EQ (`Pl`) and Equalizer screen both bind; every change goes through `eqApply` or calls `eqChanged`.
 - versionCode jumps 49 -> 53 (10.6 - 10.8 were not released from this line).
+
+## 11 changes (lyrics sync/scroll/select, update dialog at launch) - versionCode 54 (source og28)
+- LyrUi.Box: position = Engine.curPos() - native output latency (`lat`, refreshed every 3 s) + user SYNC offset (pref `lyr_off`, +-2000 ms, 100 ms steps) + 40 ms; binary search; tick 70 ms while playing.
+- Free scrolling: finger/fling sets `browsing` (programmatic scrolls are told apart via `progUntil`); NOW button or 4 s idle returns to the playing line. Tap = select (+ seek if synced), long-press = copy line.
+- LyrParse.fromText honours the LRC `[offset:]` tag. Tested in LyrTest.
+- Upd: core updater logic untouched (UpdLogic/UpdNet unchanged). Added foreground tracking (Main.onPause -> Upd.onPause): the dialog is held until the app is in front and shown from onResume; a launch check that failed is retried on return (>20 s).
+- Not tested on a device: lyrics touch behaviour and the dialog timing (no emulator here).
+
+## 11.1 (source og29, versionCode 55)
+- LyrUi: the ScrollView overrides dispatchTouchEvent to requestDisallowInterceptTouchEvent(true) on DOWN; the old OnTouchListener never saw DOWN when a clickable line consumed it.
+- Bpv/Rec self-test lists limited to 3 + a[1] entries.

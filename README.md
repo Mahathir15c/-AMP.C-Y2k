@@ -1,4 +1,52 @@
-# AMP.C
+# AMP.C OG52 — 14.6
+OG52 adds a built-in, always-on "YouTube (quick)" source that talks to YouTube Music's InnerTube API directly and streams the resolved address progressively (no download-to-file step), and licenses the project under GPL-3.0 (see LICENSE). It is based on OG51, an extension-bridge and Stream UI update (see CHANGELOG_OG51.md), which was based on OG50, a streaming reliability update based on OG49. It keeps the offline playback engine unchanged, reports stream resolving/buffering states in the streaming player, adds a queue shortcut and a visible cover-art fallback, verifies downloaded audio by file signature (rather than trusting HTTP 200 or file size), and hardens private downloads against credential leakage on cross-origin redirects.
+
+**Compatibility boundary:** the private `file.download()` bridge is partial upstream compatibility, not universal extension support. Progress callbacks, resumable/range downloads, FFmpeg post-processing, signed-session gateway APIs and advanced retry/quality fallback remain unsupported. Python-runtime packages are unsupported. A successful HTTP 200 response does not prove the payload is audio.
+
+See `CHANGELOG_OG52.md`, `CHANGELOG_OG51.md`, `CHANGELOG_OG50.md`, `CHANGELOG_OG49.md`, `CHANGELOG_OG48_FILE_BRIDGE.md`, and `TEST_REPORT_OG52.md` for scope and verification status.
+See `CHANGELOG_OG48.md` and `TEST_REPORT_OG48.md` for the exact scope and verification status.
+
+---
+
+# AMP.C 14.0
+
+Android music player (`com.aura.player`) with an offline player, EQ/DSP, playlists, and a Stream tab that plays music from add-ons.
+
+## What 14.0 adds: JavaScript extensions
+
+AMP.C embeds QuickJS (MIT, vendored in `app/src/main/cpp/quickjs`, core engine only) behind a small JNI bridge (`libampcjs`). Extensions run in the phone, sandboxed, with a manifest, versions, a mandatory script checksum, declared hosts, optional storage and settings. They install, update, enable, disable and uninstall from Stream > Add-ons, run offline from the saved copy, and are listed in a store-style screen with a source selector and a search bar. The Add-on API v1, Subsonic and the offline player/EQ are unchanged. Streams now have a queue, previous/next, background playback with a notification and MediaSession (lock screen), and lyrics only when the extension supplies them. No EQ/DSP on streams.
+
+Developer docs: `addon-sdk/JS_EXTENSIONS.md` (API, limits, compatibility matrix). Test results: `TEST_REPORT_14_0.md`. Changes: `CHANGELOG_14_0.md`.
+
+## Architecture
+
+    Stream > Add-ons UI (OpenSourceUi) -> AddonHub -> AdapterRegistry -> AmpcHttpAdapter | JsAdapter | SubsonicAdapter
+    JsAdapter -> JsPackage (validate, sha256) -> JsRuntime (lifecycle, timeouts) -> JsEngine (JNI) -> QuickJS
+                                                       JsHost: the only door out (permission-checked HTTP, storage, config, log)
+    JsStore: saved script copy, settings, sealed secrets, logs      StreamPlayer + StreamService: queue, notification, MediaSession
+
+## Build
+
+Requirements: JDK 17, Android SDK platform 36, NDK 27.2.12479018, CMake 3.22.1.
+
+    ./gradlew assembleDebug        # app/build/outputs/apk/debug
+    ./gradlew assembleRelease      # signed only if keystore.properties exists (see below)
+
+Or use `tools/colab/AMP_C_Build_og52.ipynb` in Google Colab (installs the SDK, runs native, JavaScript and audio-download validation tests, builds, verifies the APK, and writes the synchronized source ZIP). `tools/build-without-gradle.sh` is the older gradle-less path and was not updated for the native QuickJS library.
+
+Signing: copy `keystore.properties.example` to `keystore.properties`. Future updates must use the same key as the installed app. Without it the release APK is unsigned.
+
+## Tests that run without Android
+
+    sh tools/desktop-tests/run_js_tests.sh      # builds the QuickJS bridge with gcc; 16 runtime tests + Subsonic
+    python3 addon-sdk/ampc_pack.py addon-sdk/examples/internet-archive --check
+
+Needs gcc, JDK 17+, `libandroid-json-org-java` and any `android.jar` (compile only).
+
+---
+
+# Earlier notes (kept from the previous README)
+
 
 AMP.C is an Android audiophile music player with a Y2K Winamp-style green/chrome look. The whole UI is
 drawn programmatically (no XML layouts). Playback uses `MediaExtractor` + `MediaCodec` + the app's own DSP +
@@ -64,6 +112,14 @@ Output: `app/build/outputs/apk/debug/app-debug.apk`. On Windows use `gradlew.bat
 
 ## Sign a release APK with your own keystore
 
+Never commit a keystore or passwords. `keystore.properties`, `*.jks`, `*.keystore`, `*.p12` and `*.pem` are in `.gitignore`.
+
+1. Create a keystore (once): `keytool -genkeypair -v -keystore my-release-key.jks -alias myalias -keyalg RSA -keysize 3072 -validity 36500`
+2. Put it next to `settings.gradle`, copy `keystore.properties.example` to `keystore.properties` and fill in `storeFile`, `storePassword`, `keyAlias`, `keyPassword`.
+3. `./gradlew assembleRelease`
+4. Verify: `apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk`
+
+Without `keystore.properties` the release build still works but the APK is unsigned.
 
 ## Status
 

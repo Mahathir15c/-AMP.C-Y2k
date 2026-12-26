@@ -285,7 +285,7 @@ public final class Dxd {
 
     /** Which files go through the native reader: every non-RIFF container, and anything above 192 kHz. */
     public static boolean wantsNative(Wav w) {
-        return w != null && w.supported() && !w.truncated && (w.container != Wav.RIFF || w.rate > 192000);
+        return w != null && w.supported() && !w.truncated && (w.container != Wav.RIFF || w.rate > 192000 || w.ch > 2);
     }
 
     public static String chName(int ch) {

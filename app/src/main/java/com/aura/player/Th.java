@@ -40,8 +40,19 @@ public class Th {
 
     /** Callback of the theme picker: saves the choice and recreates the activity. */
     public static class Cb implements Y.IntCb {
+        private final int base;
+
+        public Cb() {
+            this(0);
+        }
+
+        public Cb(int base) {
+            this.base = base;
+        }
+
         @Override
-        public void on(int i) {
+        public void on(int n) {
+            int i = base + n;
             Main main;
             if (Th.t == i || (main = Main.I) == null) {
                 return;
@@ -149,6 +160,10 @@ public class Th {
                 sD = main.d;
                 sW = i;
                 sH = i2;
+                if (t >= 4) {
+                    deco2(canvas, i, i2, i3);
+                    return;
+                }
                 int[] dl = dl(t, i3);
                 if (dl != null) {
                     int length = dl.length;
@@ -328,7 +343,20 @@ public class Th {
         String str;
         float f;
         int i = t;
-        if (i != 0) {
+        if (i >= 9) {
+            // og64 Retro Pixel (og65: also Digital Touch and Retrofunk): VT323 text, Silkscreen labels. The glyphs are small / wide, so the
+            // size is corrected once per view; og65: VT323 is drawn slightly bold so thin pixel strokes stay readable on every background.
+            textView.setTypeface(Pix.face(z));
+            textView.setLetterSpacing(z ? 0.03f : 0.0f);
+            textView.getPaint().setFakeBoldText(!z);
+            if (textView.getTag(0x7f0a9001) == null) {
+                textView.setTag(0x7f0a9001, Boolean.TRUE);
+                textView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textView.getTextSize() * (z ? 0.86f : 1.22f));
+            }
+        } else if (i >= 4) {
+            textView.setTypeface(Typeface.create(i == 6 ? "sans-serif-medium" : i == 7 ? "sans-serif-condensed" : "sans-serif", z ? 1 : 0));
+            textView.setLetterSpacing(i == 7 ? 0.05f : 0.01f);
+        } else if (i != 0) {
             if (i == 1) {
                 str = "sans-serif-condensed";
                 f = 0.06f;
@@ -366,7 +394,7 @@ public class Th {
     /** Reads the saved theme from preferences. */
     static void load(SharedPreferences sharedPreferences) {
         int i = sharedPreferences.getInt("theme", 0);
-        if (i < 0 || i > 3) {
+        if (i < 0 || i > 11) {
             i = 0;
         }
         t = i;
@@ -409,10 +437,205 @@ public class Th {
         int length = iArr.length;
         for (int i7 = 0; i7 < length; i7++) {
             if (iArr[i7] == i5) {
+                if (i4 >= 9) {
+                    // og64 Retro Pixel / og65 Digital Touch / Retrofunk: hand-made palette per colour role (surfaces dark teal, ink aqua); errors / warnings keep their colour
+                    return (i7 >= length - 3 ? i5 : (i2 == 0 ? PXS_ALL[i4 - 9][i7] : PXI_ALL[i4 - 9][i7])) | i6;
+                }
+                if (i4 >= 4) {
+                    // errors/warnings (last three tokens) keep their original meaning
+                    return (i7 >= length - 3 ? i5 : ramp(T[2 + i2][i7], i4, i2)) | i6;
+                }
                 return T[((i4 - 1) * 2) + i2][i7] | i6;
             }
         }
-        return fb(i5, i4) | i6;
+        if (i4 >= 9) {
+            return ramp9(i5, i2, i4) | i6;
+        }
+        return (i4 >= 4 ? ramp(i5, i4, i2) : fb(i5, i4)) | i6;
+    }
+
+    /** og64 Retro Pixel palettes, one entry per colour token of O[]: surfaces (backgrounds, fills) and ink (text, icons, lines). */
+    static final int[] PXS = {
+        0x1E9283, 0x17877B, 0x157E73, 0x157E73, 0x0F6A62, 0x0D615A, 0x0D615A, 0x04201F, 0x062B28, 0x073A35,
+        0x3CC6B3, 0x3CC6B3, 0x021110, 0x031816, 0x04201E, 0x062E2A, 0x08403A,
+        0x021C1A, 0x032320, 0x042A27, 0x053731, 0x0B6A5F, 0x0E7468, 0x032E2B, 0x0A5F57,
+        0x1E9A8B, 0x168A7C, 0x0F776B, 0x0A5C53, 0x138878, 0x1B9686, 0x22A394, 0x2AAF9F, 0x33BBAA, 0x40C8B6,
+        0xFF6A4A, 0x7A1A0A, 0xFFB02E};
+    static final int[] PXI = {
+        0xE0FFF6, 0xB4F2E2, 0xA2E8D8, 0xA2E8D8, 0x86D6C6, 0x74C4B4, 0x74C4B4, 0x52A596, 0x4C9A8D, 0x3A877B,
+        0xF4FFFB, 0xF4FFFB, 0x1B1004, 0xC6F7EA, 0xC0F4E6, 0xA8EADB, 0x90DCCC,
+        0xD6FFF4, 0xCCFAEE, 0xBFF4E6, 0xAEEBDD, 0x9FE2D3, 0x8ED8C8, 0xB8F6E8, 0x8FE0CF,
+        0xD2FFF4, 0x98F6E1, 0x5CE6CD, 0x38CDB4, 0x48D7BE, 0x72E8D3, 0x86EDDA, 0x98F2E0, 0x62FFE2, 0xA8FFEC,
+        0xFF6A4A, 0x7A1A0A, 0xFFB02E};
+    /** og65 Digital Touch (10): silver bevel panels, grey-green LCD, dark ink. */
+    static final int[] DTS = {
+        0xF0F0EC, 0xD2D2CE, 0xC4C4C4, 0xC4C4C4, 0xB0B0AD, 0xA4A4A1, 0xA4A4A1, 0x4F4F4F, 0x646464, 0x808080,
+        0xFFFFFF, 0xFFFFFF, 0x2A2A2A, 0x86918B, 0x8A958F, 0x9AA39F, 0xA5ADA9,
+        0x7C8781, 0x4F5753, 0x84908A, 0x8A958F, 0x8A958F, 0x97A19C, 0x7E8984, 0x9AA39F,
+        0xD6E6E2, 0xB8D4CE, 0x9EC4BC, 0x4F7F78, 0xA8CCC5, 0x98C0B8, 0x8AB8AF, 0x7CB0A6, 0x6EA89D, 0x60A094,
+        0xFF6A4A, 0x7A1A0A, 0xFFB02E};
+    static final int[] DTI = {
+        0x1A1F1D, 0x232927, 0x2B3330, 0x2B3330, 0x363F3B, 0x424C47, 0x424C47, 0x55605B, 0x5F6763, 0x6B746F,
+        0x111513, 0x111513, 0x000000, 0x1A1F1D, 0x1F2523, 0x2A312E, 0x343C39,
+        0x0F2A2A, 0x14302F, 0x1A3736, 0x0B3A3A, 0x063F3F, 0x004040, 0x101514, 0x2B3330,
+        0x0B4A4A, 0x004040, 0x003434, 0x002A2A, 0x003A3A, 0x0A4848, 0x0B4040, 0x004646, 0x004D4D, 0x0B3A3A,
+        0xFF6A4A, 0x7A1A0A, 0xFFB02E};
+    /** og65 Retrofunk (11): cream panels, brown frame, amber trim, dark brown ink. */
+    static final int[] RGS = {
+        0xE8E0B0, 0xD8D19E, 0xD0C890, 0xD0C890, 0xC5BB88, 0xBCB27D, 0xBCB27D, 0x47382B, 0x6F572B, 0x978447,
+        0xF2ECC4, 0xF2ECC4, 0x26232B, 0xB5AA78, 0xBCB27D, 0xC5BB88, 0xCFC593,
+        0xA89E6C, 0x6F572B, 0xB0A672, 0xBCB27D, 0xC5BB88, 0xD3C994, 0xACA172, 0xC8BE8C,
+        0xDDB04A, 0xC8A03F, 0xBC872B, 0x6F572B, 0xC8962F, 0xD4A53A, 0xDDB04A, 0xE4B84F, 0xECC258, 0xF2CC6A,
+        0xFF6A4A, 0x7A1A0A, 0xFFB02E};
+    static final int[] RGI = {
+        0x2A1F14, 0x33261A, 0x3B2D20, 0x3B2D20, 0x44382B, 0x4F4030, 0x4F4030, 0x5C4A33, 0x6F572B, 0x7A6030,
+        0x1E1610, 0x1E1610, 0x1A120A, 0x2A1F14, 0x33261A, 0x3B2D20, 0x44382B,
+        0x2E2216, 0x3A2C1D, 0x44382B, 0x4F3E27, 0x5A4528, 0x6A4E26, 0x44382B, 0x5C4A33,
+        0x7A4F1C, 0x6A4416, 0x5A3910, 0x4A2E0C, 0x6A4416, 0x7A4F1C, 0x855718, 0x7E5218, 0x7E5218, 0x6A4416,
+        0xFF6A4A, 0x7A1A0A, 0xFFB02E};
+    static final int[][] PXS_ALL = {PXS, DTS, RGS};
+    static final int[][] PXI_ALL = {PXI, DTI, RGI};
+    static final int[][][] RAMP9 = {
+        {{0x021211, 0x052F2D, 0x0B5A52, 0x16857A, 0x2AA898, 0x6FE0CC}, {0x021211, 0x2A7A6E, 0x5CB8A8, 0x9BE6D5, 0xC4F5E8, 0xF0FFFA}},
+        {{0x2A2A2A, 0x4F4F4F, 0x808080, 0xB0B0AD, 0xD2D2CE, 0xFFFFFF}, {0x0A0E0C, 0x1B1F1D, 0x363F3B, 0x55605B, 0x6B746F, 0x8A958F}},
+        {{0x26232B, 0x47382B, 0x6F572B, 0xBC872B, 0xD8D19E, 0xF2ECC4}, {0x1A120A, 0x2A1F14, 0x44382B, 0x5C4A33, 0x7A6030, 0x97692B}}};
+
+    /** True for the three pixel themes (9 Retro Pixel, 10 Digital Touch, 11 Retrofunk). */
+    static boolean pix() {
+        return t >= 9;
+    }
+
+    /** Luminance ramp for colours that are not in the token list (album art overlays and so on). */
+    static int ramp9(int c, int ink, int theme) {
+        int y = ((((c >> 16) & 255) * 3) + (((c >> 8) & 255) * 6) + (c & 255)) / 10;
+        int[] row = RAMP9[theme - 9][ink == 0 ? 0 : 1];
+        int k = 1;
+        while (k < 5 && y > STOP[k]) {
+            k++;
+        }
+        return lerp(row[k - 1], row[k], ((y - STOP[k - 1]) * 255) / (STOP[k] - STOP[k - 1]));
+    }
+
+    /** 11.5 ramps: colours for luminance 0, 35, 80, 140, 190, 255. Row pairs: surfaces, then ink. */
+    static final int[][] RAMP = {
+        {0x000000, 0x140A28, 0x45287C, 0x7D55C8, 0xC98AF0, 0xF6E4FF}, {0x000000, 0x1C0E36, 0x6A45A8, 0xC27AE8, 0xE28CFF, 0xFFFFFF},
+        {0x000000, 0x0C0C0D, 0x262628, 0x56565A, 0xA4A4A8, 0xF0F0F2}, {0x000000, 0x121213, 0x48484C, 0x949498, 0xD0D0D4, 0xFFFFFF},
+        {0x0A0206, 0x330D20, 0x8A2455, 0xE0558F, 0xFF9CC4, 0xFFE6F1}, {0x0A0206, 0x3A1026, 0xA03A6A, 0xFF80B4, 0xFFC4DD, 0xFFF6FA},
+        {0x030202, 0x110D0C, 0x2A221F, 0x6A4A40, 0xB05A48, 0xE8C8B8}, {0x030202, 0x180806, 0x6E1610, 0xD8261A, 0xFF4434, 0xFFD2C4},
+        {0x020308, 0x081030, 0x17286E, 0x76819E, 0xC3CADA, 0xF1F4FA}, {0x020308, 0x0A1234, 0x26346E, 0x7F93D0, 0xC9D8FF, 0xFFFFFF}};
+    static final int[] STOP = {0, 35, 80, 140, 190, 255};
+
+    static int ramp(int c, int theme, int ink) {
+        int y = ((((c >> 16) & 255) * 3) + (((c >> 8) & 255) * 6) + (c & 255)) / 10;
+        int[] row = RAMP[((theme - 4) * 2) + ink];
+        int k = 1;
+        while (k < 5 && y > STOP[k]) {
+            k++;
+        }
+        return lerp(row[k - 1], row[k], ((y - STOP[k - 1]) * 255) / (STOP[k] - STOP[k - 1]));
+    }
+
+    /** 11.5 decorations. k: 0 screen background, 1 panel, 2 header, 3 plate overlay. */
+    static void deco2(Canvas c, float w, float h, int k) {
+        float u = sD;
+        P.setShader(null);
+        P.setStyle(Paint.Style.FILL);
+        if (k == 0) {
+            int[] top = {0xFF22103F, 0xFF161618, 0xFF3A0D24, 0xFF1A1210, 0xFF1C2236};
+            P.setColor(0xFFFFFFFF);
+            P.setShader(gs(0, 0, 0, h, new int[]{top[t - 4], 0xFF000000, 0xFF000000}));
+            c.drawRect(0, 0, w, h, P);
+            P.setShader(null);
+        }
+        if (t == 4) {
+            // Purple World: lilac chrome rails and a synthwave floor grid
+            if (k == 0) {
+                P.setColor(0x30C870FF);
+                P.setStrokeWidth(u);
+                for (int i = -6; i <= 6; i++) {
+                    c.drawLine(w / 2 + i * w * 0.03f, h * 0.8f, w / 2 + i * w * 0.22f, h, P);
+                }
+                for (int i = 0; i < 7; i++) {
+                    float y = h * (0.8f + 0.2f * i * i / 36f);
+                    c.drawLine(0, y, w, y, P);
+                }
+            } else if (k != 3) {
+                line(c, w, 1.5f * u, 0xC0E28CFF, u);
+                if (k != 1) line(c, w, h - 1.5f * u, 0x80B060FF, u);
+            }
+        } else if (t == 5) {
+            // Dark Matter: polished black with a single soft highlight
+            if (k != 3) {
+                line(c, w, 1.5f * u, 0x70FFFFFF, u);
+                if (k != 1) line(c, w, h - 1.5f * u, 0x30FFFFFF, u);
+            }
+        } else if (t == 6) {
+            // Lovely Pink: hearts and sparkles in the corners, beaded header line
+            if (k == 0 || k == 2) {
+                heart(c, w - 16 * u, 14 * u, 6 * u, 0xB0FF6FA8);
+                sparkle(c, w - 36 * u, 9 * u, 5 * u, 0xC0FFD0E4);
+                sparkle(c, 10 * u, h - 10 * u, 6 * u, 0x90FFB0D0);
+            }
+            if (k == 2) {
+                P.setColor(0xA0FFB8D6);
+                for (float x = 6 * u; x < w; x += 9 * u) {
+                    c.drawCircle(x, h - 3 * u, 1.5f * u, P);
+                }
+            } else if (k == 1) {
+                line(c, w, 1.5f * u, 0xB0FFB8D6, u);
+            }
+        } else if (t == 8) {
+            // 12.0: Chrome Blue draws no extra rails (the header pinstripes and panel line looked harsh)
+        } else if (t == 7) {
+            // Death: steel rails, rivets and red scanlines
+            if (k == 0) {
+                P.setColor(0x12FF3020);
+                for (float y = 0; y < h; y += 4 * u) {
+                    c.drawRect(0, y, w, y + u, P);
+                }
+            }
+            if (k == 1 || k == 2) {
+                line(c, w, u, 0xFF7A675C, 2 * u);
+                if (k != 1) line(c, w, h - u, 0xFF3A2C27, 2 * u);
+                float r = 2.4f * u, m = 6 * u;
+                for (float x : new float[]{m, w - m}) {
+                    for (float y : new float[]{m, h - m}) {
+                        P.setColor(0xFF75655C);
+                        c.drawCircle(x, y, r, P);
+                        P.setColor(0xFF1A1210);
+                        c.drawCircle(x + 0.4f * u, y + 0.4f * u, r * 0.5f, P);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void line(Canvas c, float w, float y, int color, float width) {
+        P.setStyle(Paint.Style.STROKE);
+        P.setStrokeWidth(width);
+        P.setColor(color);
+        c.drawLine(4 * sD, y, w - 4 * sD, y, P);
+        P.setStyle(Paint.Style.FILL);
+    }
+
+    private static void heart(Canvas c, float x, float y, float s, int color) {
+        Pa.reset();
+        Pa.moveTo(x, y + s);
+        Pa.cubicTo(x - 2 * s, y - s * 0.2f, x - s * 0.7f, y - s * 1.4f, x, y - s * 0.4f);
+        Pa.cubicTo(x + s * 0.7f, y - s * 1.4f, x + 2 * s, y - s * 0.2f, x, y + s);
+        P.setColor(color);
+        c.drawPath(Pa, P);
+    }
+
+    private static void sparkle(Canvas c, float x, float y, float s, int color) {
+        Pa.reset();
+        Pa.moveTo(x, y - s);
+        Pa.quadTo(x, y, x + s, y);
+        Pa.quadTo(x, y, x, y + s);
+        Pa.quadTo(x, y, x - s, y);
+        Pa.quadTo(x, y, x, y - s);
+        P.setColor(color);
+        c.drawPath(Pa, P);
     }
 
     public static int ms(int i) {
@@ -425,6 +648,24 @@ public class Th {
         }
     }
 
+    /** OG67: graph colours that stay readable on the themed LCD panel (same hue, adjusted brightness only when needed). */
+    static int on(int token, float min) {
+        return Contrast.readable(m(token), m(Y.LB), min);
+    }
+
+    static void onText(Paint paint, int token) {
+        paint.setColor(on(token, Contrast.TEXT));
+        paint.setFakeBoldText(true);
+    }
+
+    static void onLine(Paint paint, int token) {
+        paint.setColor(on(token, Contrast.LINE));
+    }
+
+    static void onGrid(Paint paint, int token) {
+        paint.setColor(on(token, Contrast.GRID));
+    }
+
     public static void pc(Paint paint, int i) {
         paint.setColor(m(i));
     }
@@ -435,8 +676,14 @@ public class Th {
         int dp = Y.dp(14.0f);
         col.setPadding(dp, Y.dp(10.0f), dp, Y.dp(8.0f));
         col.addView(Y.t("THEME", 11.0f, Y.INK2, true));
-        col.addView(Y.seg(new String[]{"Green", "Noir", "Aqua", "Egypt"}, t, new Cb()), Y.lp(-1, -2, 8.0f));
-        TextView t2 = Y.t(new String[]{"Aura Green - the original look", "Cyber Noir Lime - dark industrial neon", "Aqua Splash - glossy Frutiger Aqua blue", "Eternal Egypt - bronze and hieroglyphs"}[t], 12.0f, Y.INK, false);
+        col.addView(Y.seg(new String[]{"Green", "Noir", "Aqua", "Egypt"}, t < 4 ? t : -1, new Cb()), Y.lp(-1, -2, 8.0f));
+        col.addView(Y.seg(new String[]{"Purple World", "Dark Matter", "Lovely Pink", "Death"}, t < 8 ? t - 4 : -1, new Cb(4)), Y.lp(-1, -2, 8.0f));
+        col.addView(Y.seg(new String[]{"Chrome Blue", "Retro Pixel"}, t >= 8 && t < 10 ? t - 8 : -1, new Cb(8)), Y.lp(-1, -2, 8.0f));
+        col.addView(Y.seg(new String[]{"Digital Touch", "Retrofunk"}, t >= 10 ? t - 10 : -1, new Cb(10)), Y.lp(-1, -2, 8.0f));
+        TextView t2 = Y.t(new String[]{"Aura Green - the original look", "Cyber Noir Lime - dark industrial neon", "Aqua Splash - glossy Frutiger Aqua blue", "Eternal Egypt - bronze and hieroglyphs",
+                "Purple World - glossy violet chrome", "Dark Matter - polished monochrome black", "Lovely Pink - candy pink, hearts and sparkles", "Death - riveted steel and blood red",
+                "Chrome Blue - Y2K silver and deep blue", "Retro Pixel - emerald pixel-art player, amber buttons (3D switch: flat 2D pixels or dimensional pixels)",
+                "Digital Touch - silver bevelled pixel player, grey-green LCD (3D switch: flat or dimensional)", "Retrofunk - cream, amber and brown pixel player, navy buttons (3D switch: flat or dimensional)"}[t], 12.0f, Y.INK, false);
         t2.setPadding(0, Y.dp(6.0f), 0, 0);
         col.addView(t2);
         return col;
@@ -450,6 +697,12 @@ public class Th {
 
     static float r(float f) {
         int i = t;
+        if (i >= 9) {
+            return 0.0f;   // pixel art: no rounded corners (Pix cuts stair-stepped corners itself)
+        }
+        if (i >= 4) {
+            return f * (i == 4 ? 1.6f : i == 5 ? 1.1f : i == 6 ? 2.0f : i == 7 ? 0.25f : 1.5f);
+        }
         return i == 1 ? f * 0.3f : i == 2 ? f * 1.7f : i == 3 ? f * 0.45f : f;
     }
 
@@ -464,7 +717,7 @@ public class Th {
     }
 
     static float sw() {
-        return t == 3 ? 2.0f : 1.0f;
+        return t == 3 || t == 6 || t == 7 ? 2.0f : 1.0f;
     }
 
     public static void tc(TextView textView, int i) {

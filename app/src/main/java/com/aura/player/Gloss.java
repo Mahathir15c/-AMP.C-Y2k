@@ -198,6 +198,9 @@ public final class Gloss extends Drawable {
                 body.right - insetSize, body.bottom - insetSize);
         float innerR = Math.max(0f, r - insetSize);
 
+        // 11.6: tall panels (settings lists) keep to the lighter half of the palette so dark text stays readable
+        boolean tall = raised && Main.I != null && b.height() > 140f * Main.I.d;
+
         int save = canvas.save();
         if (raised) {
             // Soft cast shadow / lower extrusion: no oversized black slab.
@@ -216,7 +219,8 @@ public final class Gloss extends Drawable {
             // Translucent tinted glass body.
             fill(canvas, body, r,
                     new LinearGradient(0, body.top, 0, body.bottom,
-                            fade(colors, glassRaised()), null, Shader.TileMode.CLAMP));
+                            tall ? fade(new int[]{colors[0], mix(colors[0], colors[colors.length - 1], .45f)}, .94f)
+                                    : fade(colors, glassRaised()), null, Shader.TileMode.CLAMP));
 
             canvas.clipPath(clip);
 
@@ -227,12 +231,14 @@ public final class Gloss extends Drawable {
                     new float[]{0f, .38f, 1f}, Shader.TileMode.CLAMP));
             canvas.drawRect(body.left, body.top, body.right,
                     body.top + body.height() * .68f, p);
+            if (!tall) {
             p.setShader(new LinearGradient(0, body.bottom - body.height() * .28f,
                     0, body.bottom,
                     new int[]{0x00000000, ((bottomShade() * 2 / 5) << 24), (bottomShade() << 24)},
                     null, Shader.TileMode.CLAMP));
             canvas.drawRect(body.left, body.bottom - body.height() * .28f,
                     body.right, body.bottom, p);
+            }
             p.setShader(null);
 
             // Subtle chrome edge: bright top/left, shaded bottom/right.
@@ -260,9 +266,6 @@ public final class Gloss extends Drawable {
             canvas.restoreToCount(save);
 
             if (rim != 0) stroke(canvas, body, r, Math.max(1f, s * .7f), rim);
-            edge.set(body.left + s, body.bottom - s * 1.45f,
-                    body.right - s, body.bottom - s * .45f);
-            stroke(canvas, edge, Math.max(0f, r - s), Math.max(1f, s * .42f), 0x48FFFFFF);
         } else {
             // Recessed LCD glass: dark outer well and palette-coloured inner face.
             fill(canvas, body, r,

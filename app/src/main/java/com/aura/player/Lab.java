@@ -263,27 +263,27 @@ final class Lab {
             }
             float x0 = pad + left, x1 = w - pad - com.aura.player.Y.dp(6.0f), y0 = top, y1 = h - bot - com.aura.player.Y.dp(4.0f);
             p.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL));
-            p.setTextSize(com.aura.player.Y.dp(9.0f));
+            p.setTextSize(com.aura.player.Y.dp(10.0f));
             p.setStrokeWidth(com.aura.player.Y.dp(1.0f));
             for (int g = 0; g <= 4; g++) {
                 float yy = y1 - (y1 - y0) * g / 4.0f;
                 p.setStyle(Paint.Style.STROKE);
-                Th.pc(p, com.aura.player.Y.LB2);
+                Th.onGrid(p, com.aura.player.Y.LB2);
                 cv.drawLine(x0, yy, x1, yy, p);
                 p.setStyle(Paint.Style.FILL);
-                Th.pc(p, com.aura.player.Y.LF);
+                Th.onText(p, com.aura.player.Y.LF);
                 p.setTextAlign(Paint.Align.RIGHT);
                 float val = mn + (mx - mn) * g / 4.0f;
                 cv.drawText(Math.abs(mx - mn) >= 20 ? String.valueOf(Math.round(val)) : f1(val), x0 - com.aura.player.Y.dp(4.0f), yy + com.aura.player.Y.dp(3.0f), p);
             }
             p.setTextAlign(Paint.Align.LEFT);
-            Th.pc(p, com.aura.player.Y.G2);
+            Th.onText(p, com.aura.player.Y.G2);
             cv.drawText(caption + (unit.length() > 0 ? "  [" + unit + "]" : ""), pad + com.aura.player.Y.dp(8.0f), com.aura.player.Y.dp(14.0f), p);
             if (!Float.isNaN(ref) && mx > mn) {
                 float yy = y1 - (y1 - y0) * (ref - mn) / (mx - mn);
                 if (yy >= y0 && yy <= y1) {
                     p.setStyle(Paint.Style.STROKE);
-                    Th.pc(p, com.aura.player.Y.S4);
+                    Th.onLine(p, com.aura.player.Y.S4);
                     cv.drawLine(x0, yy, x1, yy, p);
                 }
             }
@@ -305,12 +305,12 @@ final class Lab {
                 p.setStyle(Paint.Style.STROKE);
                 p.setStrokeWidth(com.aura.player.Y.dp(1.8f));
                 p.setStrokeJoin(Paint.Join.ROUND);
-                Th.pc(p, k == 0 ? com.aura.player.Y.GD : com.aura.player.Y.WARN);
+                Th.onLine(p, k == 0 ? com.aura.player.Y.GD : com.aura.player.Y.WARN);
                 cv.drawPath(path, p);
             }
             if (n[0] < 2 && n[1] < 2) {
                 p.setStyle(Paint.Style.FILL);
-                Th.pc(p, com.aura.player.Y.LF);
+                Th.onText(p, com.aura.player.Y.LF);
                 p.setTextAlign(Paint.Align.CENTER);
                 p.setTextSize(com.aura.player.Y.dp(11.0f));
                 cv.drawText("collecting data (needs playback)", (x0 + x1) / 2, (y0 + y1) / 2, p);
@@ -425,6 +425,13 @@ final class Lab {
                 @Override
                 public void onClick(View v) {
                     M.push(SigPath.screen());
+                }
+            }));
+        card(body, "BLUETOOTH",
+            Y.rowNav("Bluetooth", "Device, codec, stability, per-headphone EQ, LE Audio and Auracast", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    M.push(BtUi.screen());
                 }
             }));
         card(body, "DAC AND CLOCK",

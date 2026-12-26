@@ -3,6 +3,9 @@
 #include <chrono>
 #include <sstream>
 #include <thread>
+#if defined(__x86_64__)
+#include <xmmintrin.h>
+#endif
 
 #define TAG "AuraNative"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -15,6 +18,16 @@ struct Engine::Cb : public oboe::AudioStreamDataCallback, public oboe::AudioStre
     explicit Cb(Engine* en) : e(en) {}
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream* s, void* data, int32_t frames) override {
         auto t0 = std::chrono::steady_clock::now();
+#if defined(__aarch64__)
+        {   // og63: flush denormals to zero on the audio thread. Filter and reverb tails that decay into denormal numbers made the
+            // CPU several times slower for a while (a late callback = an underrun = a crackle). Inaudible: below -750 dB.
+            uint64_t fpcr;
+            __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+            if (!(fpcr & (1ull << 24))) { fpcr |= (1ull << 24); __asm__ volatile("msr fpcr, %0" : : "r"(fpcr)); }
+        }
+#elif defined(__x86_64__)
+        _mm_setcsr(_mm_getcsr() | 0x8040);   // FTZ + DAZ
+#endif
         e->core_.render(data, frames);
         if (e->tuner_) e->tuner_->tune();
         auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();

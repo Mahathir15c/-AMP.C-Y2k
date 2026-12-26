@@ -1,0 +1,1 @@
+- 15.0 (OG55): all add-on adding/repository/installed add-ons removed from the UI and from search. YouTube (built in) is the only source.

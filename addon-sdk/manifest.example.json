@@ -1,0 +1,13 @@
+{
+  "api": 1,
+  "protocol": "ampc-http",
+  "id": "org.example.myfiles",
+  "name": "My Files",
+  "version": "1.0.0",
+  "description": "Music from my own server",
+  "capabilities": ["search", "stream", "metadata", "playlists"],
+  "minApp": 71,
+  "permissions": {"hosts": []},
+  "qualities": [{"id": "original", "label": "Original", "format": "flac"}],
+  "auth": {"type": "none"}
+}

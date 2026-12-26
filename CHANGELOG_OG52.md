@@ -1,0 +1,17 @@
+# AMP.C OG52 (14.6, versionCode 78)
+
+## 1. New: a built-in "YouTube (quick)" source
+Modeled on how github.com/shteeeb/Dial's "Always on" source works, and built after diagnosing (OG51 Update 5) why every Mornye/SpotiFlac add-on — including the YouTube Music one — is slow: they all fully download the audio file before AMP.C will play it, sometimes through a third-party relay baked into the extension's own code.
+
+- `YtQuickAdapter` is a new, fourth protocol adapter (`app/src/main/java/com/aura/player/YtQuickAdapter.java`), registered in `AdapterRegistry` next to the existing AMP.C-HTTP, extension (`ampc-js`/SpotiFLAC) and Subsonic adapters.
+- It talks directly to YouTube Music's own InnerTube API — the same calls the music.youtube.com web player and the YouTube Music Android app make against their own service — to search (`WEB_REMIX` client) and to resolve a playable address (`ANDROID_MUSIC` client's player endpoint).
+- The resolved CDN address (`*.googlevideo.com`) is streamed **progressively**, the same direct-URL mechanism already used for TIDAL — there is no download-to-file step, which is what makes search results playable right away instead of waiting on a full download.
+- It is a single, in-memory, always-on add-on (`YtQuickAdapter.builtin()`) — it is never written to the add-ons list in `SharedPreferences`, so it cannot be "Removed" or broken by a stray tap the way an installed repository extension can, and it merges straight into every "All sources" search alongside your installed add-ons.
+- **v1 scope / known limitation:** only tracks whose adaptive-audio formats include a direct, unprotected `url` are played through it. A smaller number of tracks only offer a cipher-protected (`signatureCipher`) address; decoding that requires logic extracted from YouTube's own player script (the technique yt-dlp/NewPipe use) and is not implemented yet. Those tracks throw a clear "signature-protected audio, not supported yet" message instead of failing silently, and still play normally through an installed download add-on (e.g. the YT Music SpotiFlac extension) as before.
+- This does not touch, bypass, or replace the 6 extensions that need Mornye's own signed-session service (Amazon, Apple Music, Beatport, Deezer, Qobuz Web, Tidal Web) — that line from OG51 stands unchanged.
+
+## 2. Project is now licensed: GPL-3.0
+`LICENSE` previously said no license had been chosen (all rights reserved by default, meaning nobody could legally reuse the code). Replaced with the full GPL-3.0 text and a standard notice naming the program and its license. This was needed before building anything that talks to a third-party API by its own native code (rather than through the sandboxed, permission-checked extension system), so the project's terms are clear to anyone who reads the source.
+
+## Status
+Full source compiles clean against `android-34.jar` (0 errors). `run_js_tests.sh`: 18 passed, 0 failed (unchanged from OG51 — the new adapter is plain Java with its own HTTP calls, so it does not go through or change the QuickJS/extension sandbox tests). The new InnerTube calls themselves are **not** verified against live youtube.com traffic in this environment (only npm/pip/GitHub are reachable from here) — they follow the well-documented, publicly used InnerTube request/response shape, but need a real build + phone test to confirm search results and playback actually work end-to-end. All OG51 fixes (extension bridge, Stream UI, lyrics flicker, crash fix, flaky test fix, repo-delete confirmation) are unchanged and carried forward.

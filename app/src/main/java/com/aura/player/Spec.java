@@ -129,12 +129,15 @@ public class Spec {
         if (!string.equals("audio/raw")) {
             mediaFormat.setInteger("pcm-encoding", 4);
         }
-        MediaCodec codec = MediaCodec.createDecoderByType(string);
+        Codec codec = Codec.createDecoderByType(string);
         Dsp.Acc acc2 = null;
         try {
             codec.configure(mediaFormat, (Surface) null, (MediaCrypto) null, 0);
             codec.start();
             out.decoder = codec.getName();
+            if (codec.bits() > 0) {
+                out.declBits = codec.bits();
+            }
             int chans = 2;
             int enc = 2;
             boolean inputDone = false;

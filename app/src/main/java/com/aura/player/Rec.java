@@ -354,7 +354,7 @@ final class Rec {
                 StringBuilder sb = new StringBuilder();
                 sb.append(a != null && a.length > 2 && a[0] == 1 ? "[PASS] " : "[FAIL] ").append("recovery self-test: ").append(a == null ? 0 : a[2]).append(" of ").append(a == null ? 0 : a[1]).append(" cases\n");
                 if (a != null) {
-                    for (int i = 3; i < a.length; i++) {
+                    for (int i = 3; i < a.length && i < 3 + a[1]; i++) {
                         sb.append(a[i] == 1 ? "  ok   " : "  FAIL ").append(i - 3 < names.length ? names[i - 3] : "case " + (i - 3)).append("\n");
                     }
                 }

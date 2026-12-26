@@ -10,6 +10,11 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // og62: NewPipeExtractor (and its nanojson helper) are published on JitPack only
+        maven {
+            url 'https://jitpack.io'
+            content { includeGroup 'com.github.TeamNewPipe' }
+        }
     }
 }
 rootProject.name = "AuraPlayer"

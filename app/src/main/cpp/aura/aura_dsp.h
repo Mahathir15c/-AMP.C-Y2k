@@ -349,6 +349,12 @@ public:
         std::fill(avg_.begin(), avg_.end(), 1.f);
         dh_ = dt_ = 0; n_ = 0; dpos_ = 0; hpos_ = 0; avgSum_ = (double)L_; avgPos_ = 0; gOut_ = 1.f; minGain_ = 1.f;
     }
+    /** og63: reset() and fill the delay line with the first frame of the incoming block, so switching the limiter on in the middle of a
+     *  running stream repeats one sample for ~2 ms instead of inserting silence (no click). */
+    void prime(const float* firstFrame) {
+        reset();
+        for (int i = 0; i < DL_; i++) for (int c = 0; c < ch_; c++) delay_[(size_t)i * ch_ + c] = firstFrame[c];
+    }
     // Safe from any thread while the stream runs; picked up at the start of the next process() call.
     void setCeilingDb(double db) { ceilA_.store((float)std::pow(10.0, std::min(0.0, db) / 20.0)); }
     void setReleaseMs(double ms) { relA_.store(1.0f - std::exp(-1.0f / (float)(std::max(1.0, ms) * 0.001 * rate_))); }
@@ -530,7 +536,7 @@ inline IrData parseWavIr(const uint8_t* p, size_t n) {
             else if (bits == 16) v = (int16_t)(s[0] | (s[1] << 8)) / 32768.0f;
             else if (bits == 24) { int32_t x = (s[0] << 8) | (s[1] << 16) | ((uint32_t)s[2] << 24); v = (x >> 8) / 8388608.0f; }
             else { int32_t x = (int32_t)((uint32_t)s[0] | ((uint32_t)s[1] << 8) | ((uint32_t)s[2] << 16) | ((uint32_t)s[3] << 24)); v = (float)(x / 2147483648.0); }
-            ir.ch[c][f] = v;
+            ir.ch[c][f] = std::isfinite(v) ? v : 0.0f;   // checked after conversion: a huge float64 becomes inf as float
         }
     return ir;
 }
@@ -574,7 +580,17 @@ public:
         auto st = std::make_shared<State>();
         std::vector<std::vector<float>> chans;
         for (size_t c = 0; c < ir.ch.size(); c++) {
-            std::vector<float> v = ir.rate == streamRate ? ir.ch[c] : resampleSinc(ir.ch[c], ir.rate, streamRate, true);
+            std::vector<float> v;
+            if (ir.rate == streamRate) {
+                v = ir.ch[c];
+            } else {
+                // Only the first MAXIR output frames are kept, so resample only the input they can see. The sinc reaches
+                // 24 input samples ahead; the margin keeps those outputs identical and the result still longer than MAXIR.
+                const size_t need = (size_t)std::ceil((double)(MAXIR + 1) * ir.rate / streamRate) + 32;
+                v = ir.ch[c].size() > need
+                    ? resampleSinc(std::vector<float>(ir.ch[c].begin(), ir.ch[c].begin() + need), ir.rate, streamRate, true)
+                    : resampleSinc(ir.ch[c], ir.rate, streamRate, true);
+            }
             if (ir.rate != streamRate) info.resampled = true;
             if (v.size() > MAXIR) {
                 info.truncated = true;
@@ -590,7 +606,8 @@ public:
         st->parts = (int)((len + BLOCK - 1) / BLOCK);
         info.partitions = st->parts;
         st->fft.init(2 * BLOCK);
-        const int N = 2 * BLOCK, bins = N;  // full complex spectrum kept (simple, 2 reals per bin)
+        // Input and IR are real, so bins above N/2 mirror the lower ones: only 0..N/2 are stored and multiplied.
+        const int N = 2 * BLOCK, bins = BLOCK + 1;
         double maxMag = 0.0;
         for (int c = 0; c < 2; c++) {
             st->hre[c].assign((size_t)st->parts * bins, 0.f); st->him[c].assign((size_t)st->parts * bins, 0.f);
@@ -598,8 +615,8 @@ public:
                 std::vector<float> re(N, 0.f), im(N, 0.f);
                 for (int i = 0; i < BLOCK; i++) { size_t k = (size_t)p * BLOCK + i; if (k < chans[c].size()) re[i] = chans[c][k]; }
                 st->fft.run(re.data(), im.data(), false);
-                std::copy(re.begin(), re.end(), st->hre[c].begin() + (size_t)p * bins);
-                std::copy(im.begin(), im.end(), st->him[c].begin() + (size_t)p * bins);
+                std::copy(re.begin(), re.begin() + bins, st->hre[c].begin() + (size_t)p * bins);
+                std::copy(im.begin(), im.begin() + bins, st->him[c].begin() + (size_t)p * bins);
             }
         }
         // peak of |H(f)| over the whole IR (zero padded FFT of the full response)
@@ -623,7 +640,7 @@ public:
             st->fdlRe[c].assign((size_t)st->parts * bins, 0.f); st->fdlIm[c].assign((size_t)st->parts * bins, 0.f);
             st->in[c].assign(BLOCK, 0.f); st->prev[c].assign(BLOCK, 0.f); st->out[c].assign(BLOCK, 0.f);
         }
-        st->accRe.assign(bins, 0.f); st->accIm.assign(bins, 0.f); st->tre.assign(bins, 0.f); st->tim.assign(bins, 0.f);
+        st->accRe.assign(N, 0.f); st->accIm.assign(N, 0.f); st->tre.assign(N, 0.f); st->tim.assign(N, 0.f);   // FFT work buffers: full size
         info.ok = true;
         info.text = "ok";
         lock();
@@ -672,23 +689,25 @@ private:
         float scale = 1.f;
         std::vector<float> hre[2], him[2], fdlRe[2], fdlIm[2], in[2], prev[2], out[2], accRe, accIm, tre, tim;
     };
+    static void mulAdd(float* __restrict ar, float* __restrict ai, const float* __restrict xr, const float* __restrict xi,
+                       const float* __restrict hr, const float* __restrict hi, int n) {
+        for (int k = 0; k < n; k++) { ar[k] += xr[k] * hr[k] - xi[k] * hi[k]; ai[k] += xr[k] * hi[k] + xi[k] * hr[k]; }
+    }
     void block(State& s) {
-        const int N = 2 * BLOCK;
+        const int N = 2 * BLOCK, bins = BLOCK + 1;
         s.fdlPos = (s.fdlPos + s.parts - 1) % s.parts;  // newest spectrum goes to slot fdlPos, older ones follow
         for (int c = 0; c < 2; c++) {
             for (int i = 0; i < BLOCK; i++) { s.tre[i] = s.prev[c][i]; s.tre[BLOCK + i] = s.in[c][i]; s.tim[i] = s.tim[BLOCK + i] = 0.f; }
             std::copy(s.in[c].begin(), s.in[c].end(), s.prev[c].begin());
             s.fft.run(s.tre.data(), s.tim.data(), false);
-            std::copy(s.tre.begin(), s.tre.end(), s.fdlRe[c].begin() + (size_t)s.fdlPos * N);
-            std::copy(s.tim.begin(), s.tim.end(), s.fdlIm[c].begin() + (size_t)s.fdlPos * N);
+            std::copy(s.tre.begin(), s.tre.begin() + bins, s.fdlRe[c].begin() + (size_t)s.fdlPos * bins);
+            std::copy(s.tim.begin(), s.tim.begin() + bins, s.fdlIm[c].begin() + (size_t)s.fdlPos * bins);
             std::fill(s.accRe.begin(), s.accRe.end(), 0.f); std::fill(s.accIm.begin(), s.accIm.end(), 0.f);
             for (int p = 0; p < s.parts; p++) {
-                const float* xr = &s.fdlRe[c][(size_t)((s.fdlPos + p) % s.parts) * N];
-                const float* xi = &s.fdlIm[c][(size_t)((s.fdlPos + p) % s.parts) * N];
-                const float* hr = &s.hre[c][(size_t)p * N];
-                const float* hi = &s.him[c][(size_t)p * N];
-                for (int k = 0; k < N; k++) { s.accRe[k] += xr[k] * hr[k] - xi[k] * hi[k]; s.accIm[k] += xr[k] * hi[k] + xi[k] * hr[k]; }
+                const size_t x = (size_t)((s.fdlPos + p) % s.parts) * bins, h = (size_t)p * bins;
+                mulAdd(s.accRe.data(), s.accIm.data(), &s.fdlRe[c][x], &s.fdlIm[c][x], &s.hre[c][h], &s.him[c][h], bins);
             }
+            for (int k = bins; k < N; k++) { s.accRe[k] = s.accRe[N - k]; s.accIm[k] = -s.accIm[N - k]; }
             s.fft.run(s.accRe.data(), s.accIm.data(), true);
             const float inv = 1.0f / (float)N;
             for (int i = 0; i < BLOCK; i++) s.out[c][i] = s.accRe[BLOCK + i] * inv;  // overlap-save: keep the last BLOCK samples

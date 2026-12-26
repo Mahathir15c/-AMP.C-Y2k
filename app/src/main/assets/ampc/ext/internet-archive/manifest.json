@@ -1,0 +1,48 @@
+{
+  "api": 1,
+  "protocol": "ampc-js",
+  "runtime": 1,
+  "id": "org.ampc.internet-archive",
+  "name": "Internet Archive",
+  "version": "1.0.0",
+  "author": "AMP.C",
+  "description": "Free audio from archive.org: only items with a Creative Commons or public-domain licence. No account needed.",
+  "website": "https://archive.org",
+  "terms": "https://archive.org/about/terms.php",
+  "main": "main.js",
+  "capabilities": [
+    "search",
+    "stream",
+    "artwork"
+  ],
+  "formats": [
+    "mp3",
+    "ogg",
+    "flac"
+  ],
+  "qualities": [
+    {
+      "id": "mp3",
+      "label": "MP3",
+      "format": "mp3"
+    },
+    {
+      "id": "ogg",
+      "label": "Ogg Vorbis",
+      "format": "ogg"
+    },
+    {
+      "id": "flac",
+      "label": "FLAC",
+      "format": "flac"
+    }
+  ],
+  "permissions": {
+    "hosts": [
+      "archive.org",
+      "*.archive.org"
+    ],
+    "storage": false
+  },
+  "sha256": "86cd43e257049071c6cedbc8e96add576dbcfbe1470e6af040e11df4f690209b"
+}

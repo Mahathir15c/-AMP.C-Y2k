@@ -1,36 +1,10 @@
-# Build output
-*.apk
-*.aab
-*.ap_
-*.dex
-build/
-/captures
-.gradle/
-out/
-bin/
-gen/
-
-# IDE
-.idea/
-*.iml
-.vscode/
-.DS_Store
-
-# Local configuration and secrets - never commit
-local.properties
-keystore.properties
 *.jks
 *.keystore
-*.p12
-*.pem
-*.pfx
-signing/
-
-# Reverse-engineering leftovers
-decoded/
-smali/
-apktool.yml
-apktool.json
-
-# native build output
-.cxx/
+keystore.properties
+local.properties
+build/
+.gradle/
+app/src/main/cpp/ffmpeg/
+app/src/main/jniLibs/
+*.onnx
+__pycache__/

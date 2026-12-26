@@ -28,6 +28,9 @@ public class PlayerService extends Service {
     final BroadcastReceiver nz = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+            if (UsbOut.ignoreNoisy()) {
+                return;
+            }
             if (Engine.I != null) {
                 Engine.I.setPaused(true);
             }

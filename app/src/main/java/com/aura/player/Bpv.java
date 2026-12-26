@@ -278,7 +278,11 @@ final class Bpv {
             @Override
             public void run() {
                 Result r = evaluate();
-                v.set(r.level, r.headline, r.detail);
+                if (UsbOut.active()) {
+                    v.set(1, "DIRECT USB EXCLUSIVE", UsbOut.status());
+                } else {
+                    v.set(r.level, r.headline, r.detail);
+                }
                 StringBuilder sb = new StringBuilder();
                 for (Item i : r.items) {
                     sb.append(mark(i.level)).append(i.text).append("\n");
@@ -310,7 +314,7 @@ final class Bpv {
                     StringBuilder sb = new StringBuilder();
                     sb.append(a != null && a.length > 2 && a[0] == 1 ? "[PASS] " : "[FAIL] ").append("probe self-test: ").append(a == null ? 0 : a[2]).append(" of ").append(a == null ? 0 : a[1]).append(" cases\n");
                     if (a != null) {
-                        for (int i = 3; i < a.length; i++) {
+                        for (int i = 3; i < a.length && i < 3 + a[1]; i++) {
                             sb.append(a[i] == 1 ? "  ok   " : "  FAIL ").append(i - 3 < names.length ? names[i - 3] : "case " + (i - 3)).append("\n");
                         }
                     }

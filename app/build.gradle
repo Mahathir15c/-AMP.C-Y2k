@@ -13,15 +13,15 @@ if (keystoreFile.exists()) {
 android {
     namespace 'com.aura.player'
     compileSdk 36
-    // The Colab notebook installs this NDK; override with -PauraNdk=<version> if you installed another one.
-    ndkVersion = (project.findProperty('auraNdk') ?: '27.2.12479018').toString()
+    // Pinned in tools/versions.env (also used by Colab and GitHub Actions).
+    ndkVersion = rootProject.file('tools/versions.env').readLines().find { it.startsWith('ANDROID_NDK_VERSION=') }.split('=')[1].trim()
 
     defaultConfig {
         applicationId 'com.aura.player'
         minSdk 34
         targetSdk 36
-        versionCode 53
-        versionName '10.9'
+        versionCode 107
+        versionName '19.0'
 
         // 9.0: native engine (Oboe + Aura core); 9.5 adds native DSP blocks and diagnostics. minSdk 34 means every device is 64-bit; x86_64 is for emulators.
         ndk {
@@ -63,10 +63,28 @@ android {
         }
     }
 
+    // OG67 STEM Lab: the model stays uncompressed so the app can memory-map it straight from the APK (no second copy on disk).
+    androidResources {
+        noCompress 'onnx'
+    }
+
     // Lint is not needed to produce the APK and would only add ways for the build to stop.
     lint {
         checkReleaseBuilds false
         abortOnError false
+    }
+
+    packaging {
+        jniLibs {
+            // 18.7: libampoadec.so is an executable (oadec, run as its own process), so libraries must be extracted on install.
+            useLegacyPackaging = true
+            // Phones are arm64; dropping the emulator copy of ONNX Runtime keeps the APK small (STEM Lab needs an arm64 device).
+            excludes += ['lib/x86_64/libonnxruntime.so', 'lib/x86_64/libonnxruntime4j_jni.so']
+        }
+        resources {
+            excludes += ['META-INF/DEPENDENCIES', 'META-INF/LICENSE*', 'META-INF/NOTICE*', 'META-INF/AL2.0', 'META-INF/LGPL2.1',
+                         'META-INF/INDEX.LIST', 'META-INF/*.kotlin_module', 'META-INF/versions/**', 'META-INF/MANIFEST.MF']
+        }
     }
 
     compileOptions {
@@ -74,3 +92,76 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    // og62: open-source YouTube / YouTube Music extractor (GPL-3.0, https://github.com/TeamNewPipe/NewPipeExtractor).
+    // Pinned to a release that is more than two weeks old; change the tag to update when YouTube changes again.
+    implementation 'com.github.TeamNewPipe:NewPipeExtractor:v0.27.1'
+    // OG67 STEM Lab: on-device neural inference (MIT).
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.23.2'
+}
+
+// OG68 STEM Lab: tools/stem/build_model.py downloads the pinned HTDemucs export at BUILD time and rewrites its graph. The result is
+// checked against a pinned SHA-256 and packed into the APK. The installed app never downloads anything. Needs python3 with onnx and numpy.
+def stemModel = file('src/main/assets/stem/htdemucs_og68.onnx')
+def stemScript = rootProject.file('tools/stem/build_model.py')
+def stemSha = '09fd77e632b624a539c209880d05330f70228fbab4ea3614c4dddc9983a6b371'
+
+tasks.register('fetchStemModel') {
+    doLast {
+        def sha = { File f ->
+            def md = java.security.MessageDigest.getInstance('SHA-256')
+            f.eachByte(1 << 20) { buf, n -> md.update(buf, 0, n) }
+            md.digest().encodeHex().toString()
+        }
+        if (stemModel.exists() && sha(stemModel) == stemSha) {
+            return
+        }
+        logger.lifecycle('Building the STEM Lab model (downloads about 300 MB once)...')
+        def p = new ProcessBuilder('python3', stemScript.path, stemModel.path).inheritIO().start()
+        if (p.waitFor() != 0 || !stemModel.exists() || sha(stemModel) != stemSha) {
+            throw new GradleException('STEM model build failed or checksum mismatch (need: pip install onnx==1.24.0 numpy)')
+        }
+    }
+}
+preBuild.dependsOn 'fetchStemModel'
+
+// 18.8 AMP360: minimal librempeg (AC-3 / E-AC-3 / TrueHD / AC-4 decoders, GPL-3.0+) built once per ABI from the pinned commit.
+tasks.register('buildFfmpeg') {
+    doLast {
+        def ndk = android.ndkDirectory
+        ['arm64-v8a', 'x86_64'].each { abi ->
+            def out = file("src/main/cpp/ffmpeg/${abi}")
+            if (new File(out, 'lib/libavcodec.a').exists() && new File(out, 'lib/libavfilter.a').exists()) {
+                return
+            }
+            logger.lifecycle("Building FFmpeg decoders for ${abi} (a few minutes)...")
+            def p = new ProcessBuilder('bash', rootProject.file('tools/ffmpeg/build_ffmpeg.sh').path, out.path, ndk.path, abi).inheritIO().start()
+            if (p.waitFor() != 0) {
+                throw new GradleException("FFmpeg build failed for ${abi}; see ${out}/configure.log and make.log")
+            }
+        }
+    }
+}
+preBuild.dependsOn 'buildFfmpeg'
+
+// 18.7 AMP360: oadec, the Atmos object decoder (GPL-3.0-only), built from its pinned commit as a standalone program. Needs cargo.
+tasks.register('buildOadec') {
+    doLast {
+        def ndk = android.ndkDirectory
+        ['arm64-v8a', 'x86_64'].each { abi ->
+            def out = file("src/main/jniLibs/${abi}/libampoadec.so")
+            if (out.exists()) {
+                return
+            }
+            logger.lifecycle("Building the oadec object decoder for ${abi}...")
+            def p = new ProcessBuilder('bash', rootProject.file('tools/oadec/build_oadec.sh').path, out.path, ndk.path, abi).inheritIO().start()
+            if (p.waitFor() != 0 || !out.exists()) {
+                throw new GradleException("oadec build failed for ${abi} (needs Rust from https://rustup.rs)")
+            }
+        }
+    }
+}
+preBuild.dependsOn 'buildOadec'
+// CMake needs the static decoder libraries at configure time, which can run before preBuild.
+tasks.matching { it.name.startsWith('configureCMake') }.configureEach { dependsOn 'buildFfmpeg' }

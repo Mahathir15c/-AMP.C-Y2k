@@ -219,7 +219,8 @@ final class AdvUi {
     static Paint tp() {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL));
-        p.setTextSize(Y.dp(9.0f));
+        p.setTextSize(Y.dp(10.0f));
+        p.setFakeBoldText(true);
         return p;
     }
 
@@ -305,10 +306,10 @@ final class AdvUi {
             for (int db = -120; db <= 0; db += 20) {
                 float y = yOf(db);
                 p.setStyle(Paint.Style.STROKE);
-                Th.pc(p, com.aura.player.Y.LB2);
+                Th.onGrid(p, com.aura.player.Y.LB2);
                 cv.drawLine(x0, y, x1, y, p);
                 p.setStyle(Paint.Style.FILL);
-                Th.pc(p, com.aura.player.Y.LF);
+                Th.onText(p, com.aura.player.Y.LF);
                 cv.drawText(String.valueOf(db), x0 - com.aura.player.Y.dp(4.0f), y + com.aura.player.Y.dp(3.0f), p);
             }
             double[] marks = {20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000};
@@ -319,14 +320,14 @@ final class AdvUi {
                 }
                 float x = xOf(f);
                 p.setStyle(Paint.Style.STROKE);
-                Th.pc(p, com.aura.player.Y.LB2);
+                Th.onGrid(p, com.aura.player.Y.LB2);
                 cv.drawLine(x, y0, x, y1, p);
                 p.setStyle(Paint.Style.FILL);
-                Th.pc(p, com.aura.player.Y.LF);
+                Th.onText(p, com.aura.player.Y.LF);
                 cv.drawText(f >= 1000 ? Lab.f(f / 1000, 0) + "k" : Lab.f(f, 0), x, h - com.aura.player.Y.dp(7.0f), p);
             }
             p.setTextAlign(Paint.Align.LEFT);
-            Th.pc(p, com.aura.player.Y.G2);
+            Th.onText(p, com.aura.player.Y.G2);
             cv.drawText(new String[]{"LEFT", "RIGHT", "MID", "SIDE"}[specWhich] + "  dBFS", x0 + com.aura.player.Y.dp(4.0f), com.aura.player.Y.dp(11.0f), p);
             for (int s = specPeak ? 1 : 0; s >= 0; s--) {
                 float[] c = curve[s];
@@ -341,7 +342,7 @@ final class AdvUi {
                 }
                 p.setStyle(Paint.Style.STROKE);
                 p.setStrokeWidth(com.aura.player.Y.dp(s == 0 ? 1.8f : 1.0f));
-                Th.pc(p, s == 0 ? com.aura.player.Y.GD : com.aura.player.Y.WARN);
+                Th.onLine(p, s == 0 ? com.aura.player.Y.GD : com.aura.player.Y.WARN);
                 cv.drawPath(path, p);
             }
             if (touch >= 0) {
@@ -349,7 +350,7 @@ final class AdvUi {
                 double f = fmin * Math.pow(fmax / fmin, (t - x0) / (x1 - x0));
                 int i = (int) Math.round((t - x0) / (x1 - x0) * (curve[0].length - 1));
                 p.setStyle(Paint.Style.STROKE);
-                Th.pc(p, com.aura.player.Y.LF);
+                Th.onText(p, com.aura.player.Y.LF);
                 cv.drawLine(t, y0, t, y1, p);
                 p.setStyle(Paint.Style.FILL);
                 p.setTextAlign(Paint.Align.RIGHT);
@@ -522,7 +523,7 @@ final class AdvUi {
                 cv.drawBitmap(bmp, src, dst, bp);
             }
             p.setStyle(Paint.Style.FILL);
-            Th.pc(p, com.aura.player.Y.LF);
+            Th.onText(p, com.aura.player.Y.LF);
             p.setTextAlign(Paint.Align.RIGHT);
             double ny = a.rate / 2.0;
             double[] fl = gramLog ? new double[]{50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000} : null;
@@ -549,7 +550,7 @@ final class AdvUi {
             if (tx >= x0 && tx <= x1 && ty >= y0 && ty <= y1) {
                 p.setStyle(Paint.Style.STROKE);
                 p.setStrokeWidth(com.aura.player.Y.dp(1.0f));
-                Th.pc(p, com.aura.player.Y.LF);
+                Th.onText(p, com.aura.player.Y.LF);
                 cv.drawLine(tx, y0, tx, y1, p);
                 cv.drawLine(x0, ty, x1, ty, p);
                 double col = off + (tx - x0) / (x1 - x0) * visible();
@@ -561,7 +562,7 @@ final class AdvUi {
                 float db = cb == null ? -130f : Adv.DB_LO + (cb[ri] & 255) / 255.0f * (-Adv.DB_LO);
                 p.setStyle(Paint.Style.FILL);
                 p.setTextAlign(Paint.Align.RIGHT);
-                Th.pc(p, com.aura.player.Y.WARN);
+                Th.onText(p, com.aura.player.Y.WARN);
                 cv.drawText(clock(col * a.colSeconds()) + "  " + fHz(f) + "  " + Lab.f(db, 1) + " dB", x1 - com.aura.player.Y.dp(4.0f), y0 + com.aura.player.Y.dp(11.0f), p);
             }
         }
@@ -613,13 +614,13 @@ final class AdvUi {
             for (int g = 0; g <= 3; g++) {
                 float y = y1 - (y1 - y0) * g / 3.0f;
                 p.setStyle(Paint.Style.STROKE);
-                Th.pc(p, com.aura.player.Y.LB2);
+                Th.onGrid(p, com.aura.player.Y.LB2);
                 cv.drawLine(x0, y, x1, y, p);
                 p.setStyle(Paint.Style.FILL);
-                Th.pc(p, com.aura.player.Y.LF);
+                Th.onText(p, com.aura.player.Y.LF);
                 cv.drawText(String.valueOf(-60 + 20 * g), x0 - com.aura.player.Y.dp(4.0f), y + com.aura.player.Y.dp(3.0f), p);
             }
-            Th.pc(p, com.aura.player.Y.G2);
+            Th.onText(p, com.aura.player.Y.G2);
             p.setTextAlign(Paint.Align.LEFT);
             cv.drawText("SHARE OF TOTAL ENERGY  [dB]", x0 + com.aura.player.Y.dp(4.0f), com.aura.player.Y.dp(10.0f), p);
             p.setTextAlign(Paint.Align.CENTER);
@@ -627,10 +628,10 @@ final class AdvUi {
                 float v = (float) Math.max(0, Math.min(1, (db[i] + 60.0) / 60.0));
                 float bx = x0 + slot * i + slot * 0.15f, bw = slot * 0.7f;
                 p.setStyle(Paint.Style.FILL);
-                Th.pc(p, com.aura.player.Y.GD);
+                Th.onLine(p, com.aura.player.Y.GD);
                 cv.drawRect(bx, y1 - (y1 - y0) * v, bx + bw, y1, p);
                 if (!thirds || i % 3 == 0) {
-                    Th.pc(p, com.aura.player.Y.LF);
+                    Th.onText(p, com.aura.player.Y.LF);
                     double f = fc[i];
                     cv.drawText(f >= 1000 ? Lab.f(f / 1000.0, f >= 10000 ? 0 : 1).replace(".0", "") + "k" : Lab.f(f, 0), bx + bw / 2, h - com.aura.player.Y.dp(7.0f), p);
                 }
@@ -661,26 +662,26 @@ final class AdvUi {
             panel(p, cv, r);
             float cx = w / 2, cy = h / 2, rad = Math.min(w, h) / 2 - com.aura.player.Y.dp(18.0f);
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(com.aura.player.Y.dp(1.0f));
-            Th.pc(p, com.aura.player.Y.LB2);
+            p.setStrokeWidth(com.aura.player.Y.dp(1.5f));
+            Th.onLine(p, com.aura.player.Y.LB2);
             cv.drawCircle(cx, cy, rad, p);
             cv.drawLine(cx - rad, cy, cx + rad, cy, p);
             cv.drawLine(cx, cy - rad, cx, cy + rad, p);
             cv.drawLine(cx - rad * 0.707f, cy + rad * 0.707f, cx + rad * 0.707f, cy - rad * 0.707f, p);
             cv.drawLine(cx - rad * 0.707f, cy - rad * 0.707f, cx + rad * 0.707f, cy + rad * 0.707f, p);
             p.setStyle(Paint.Style.FILL);
-            Th.pc(p, com.aura.player.Y.LF);
+            Th.onText(p, com.aura.player.Y.LF);
             p.setTextAlign(Paint.Align.CENTER);
             cv.drawText("MONO", cx, cy - rad - com.aura.player.Y.dp(4.0f), p);
             cv.drawText("L", cx - rad * 0.707f - com.aura.player.Y.dp(8.0f), cy - rad * 0.707f - com.aura.player.Y.dp(2.0f), p);
             cv.drawText("R", cx + rad * 0.707f + com.aura.player.Y.dp(8.0f), cy - rad * 0.707f - com.aura.player.Y.dp(2.0f), p);
             cv.drawText("SIDE", cx + rad + com.aura.player.Y.dp(2.0f), cy + com.aura.player.Y.dp(12.0f), p);
             float scale = 1.0f / Math.max(0.05f, (float) Math.max(a.peakL, a.peakR));
-            Th.pc(p, com.aura.player.Y.GD);
-            p.setAlpha(110);
+            Th.onText(p, com.aura.player.Y.LF);
+            p.setAlpha(225);
             for (int i = 0; i < a.gn; i++) {
                 float m = a.gm[i] * scale, s = a.gs[i] * scale;
-                cv.drawCircle(cx - s * rad, cy - m * rad, com.aura.player.Y.dp(1.0f), p);
+                cv.drawCircle(cx - s * rad, cy - m * rad, 1.6f * Main.I.d, p);
             }
             p.setAlpha(255);
         }

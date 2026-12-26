@@ -85,6 +85,9 @@ final class Dac {
             am.registerAudioDeviceCallback(new AudioDeviceCallback() {
                 @Override
                 public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+                    if (UsbOut.ignoreNoisy()) {
+                        return;   // OG69: our own claim / release, not a plug event
+                    }
                     for (AudioDeviceInfo d : added) {
                         if (isUsb(d)) {
                             connects++;
@@ -110,11 +113,22 @@ final class Dac {
 
                 @Override
                 public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
+                    if (UsbOut.ignoreNoisy()) {
+                        return;
+                    }
                     for (AudioDeviceInfo d : removed) {
                         if (isUsb(d)) {
                             disconnects++;
                             connectedAt = 0;
                             log("DAC disconnected: " + d.getProductName());
+                            // 11.8: never keep "playing" into a dead stream or jump to the speaker
+                            if (eng.cur() != null && eng.usb() == null) {
+                                if (!eng.paused) {
+                                    eng.setPaused(true);
+                                    log("playback paused: press play to continue on the phone output");
+                                }
+                                eng.reopen = true;
+                            }
                         }
                     }
                 }
@@ -405,6 +419,54 @@ final class Dac {
         return u8(b, i) | (u8(b, i + 1) << 8) | (u8(b, i + 2) << 16);
     }
 
+    private static volatile boolean toneRunning;
+
+    /** Runs the experimental USB driver for 3 s. The permission step reuses the descriptor reader above. */
+    static void testTone(final Main M, final TextView target) {
+        final UsbManager um = (UsbManager) M.getSystemService(Context.USB_SERVICE);
+        final UsbDevice d = um == null ? null : findAudioDevice(um);
+        if (d == null || !um.hasPermission(d)) {
+            readUsb(M, target);
+            M.flash(d == null ? "NO USB DAC" : "ALLOW USB ACCESS, THEN PRESS AGAIN");
+            return;
+        }
+        if (UsbOut.active()) {
+            M.flash("TURN OFF USB EXCLUSIVE FIRST");
+            return;
+        }
+        UsbOut.releaseNow();
+        if (toneRunning) {
+            return;
+        }
+        toneRunning = true;
+        target.setText("Pause music and take headphones off your ears. Sending a quiet 1 kHz tone for 3 seconds...");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String r;
+                UsbDeviceConnection con = null;
+                try {
+                    con = um.openDevice(d);
+                    r = con == null ? "Android refused to open the device." : UsbTone.run(d, con);
+                } catch (Throwable t) {
+                    r = "USB driver test failed: " + t;
+                } finally {
+                    if (con != null) {
+                        con.close();
+                    }
+                    toneRunning = false;
+                }
+                final String msg = r + "\nIf other sound does not come back, unplug the DAC and plug it in again.";
+                target.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        target.setText(msg);
+                    }
+                });
+            }
+        }, "usb-tone").start();
+    }
+
     static String parseDescriptors(UsbDevice d, byte[] raw) {
         StringBuilder sb = new StringBuilder();
         sb.append(tag("VERIFIED")).append("read from the DAC's USB descriptors\n");
@@ -619,13 +681,13 @@ final class Dac {
                 cv.restore();
                 p.setStyle(Paint.Style.STROKE);
                 p.setStrokeWidth(com.aura.player.Y.dp(1.0f));
-                Th.pc(p, com.aura.player.Y.LB2);
+                Th.onGrid(p, com.aura.player.Y.LB2);
                 cv.drawRoundRect(r, rad, rad, p);
                 p.setStyle(Paint.Style.FILL);
                 p.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
                 p.setTextAlign(Paint.Align.CENTER);
-                p.setTextSize(com.aura.player.Y.dp(9.0f));
-                Th.pc(p, com.aura.player.Y.G2);
+                p.setTextSize(com.aura.player.Y.dp(10.0f));
+                Th.onText(p, com.aura.player.Y.G2);
                 cv.drawText(label[i], x + bw / 2, top + com.aura.player.Y.dp(15.0f), p);
                 String v = val[i];
                 float ts = com.aura.player.Y.dp(12.0f);
@@ -634,12 +696,12 @@ final class Dac {
                     ts -= com.aura.player.Y.dp(0.5f);
                     p.setTextSize(ts);
                 }
-                Th.pc(p, com.aura.player.Y.LF);
+                Th.onText(p, com.aura.player.Y.LF);
                 cv.drawText(v, x + bw / 2, top + bh / 2 + com.aura.player.Y.dp(7.0f), p);
                 if (i < n - 1) {
                     float cy = top + bh / 2, ax = x + bw + gap * 0.15f, bx = x + bw + gap * 0.85f;
                     p.setStrokeWidth(com.aura.player.Y.dp(1.5f));
-                    Th.pc(p, com.aura.player.Y.S4);
+                    Th.onLine(p, com.aura.player.Y.S4);
                     cv.drawLine(ax, cy, bx, cy, p);
                 }
             }
@@ -770,14 +832,49 @@ final class Dac {
         return c;
     }
 
+    /** OG69: ask for USB permission if needed, then re-open the stream. */
+    static void askUsbThenRestart(final Main M, final Engine e) {
+        UsbManager um = (UsbManager) M.getSystemService(Context.USB_SERVICE);
+        UsbDevice d = um == null ? null : findAudioDevice(um);
+        if (d == null) {
+            M.flash("NO USB DAC");
+            return;
+        }
+        if (um.hasPermission(d)) {
+            if (e.cur() != null) {
+                e.restart();
+            }
+            return;
+        }
+        M.registerReceiver(new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent in) {
+                M.unregisterReceiver(this);
+                if (in.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
+                    if (e.cur() != null) {
+                        e.restart();
+                    }
+                } else {
+                    UsbOut.reason = "USB permission was declined";
+                    M.flash("USB PERMISSION DECLINED");
+                }
+            }
+        }, new IntentFilter(ACTION_USB), Context.RECEIVER_NOT_EXPORTED);
+        Intent it = new Intent(ACTION_USB);
+        it.setPackage(M.getPackageName());
+        um.requestPermission(d, PendingIntent.getBroadcast(M, 0, it, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+    }
+
     static View screen() {
         final Main M = Main.I;
         final Engine e = M.e;
         final PathView pv = new PathView(M);
         final TextView status = block(""), cap = block(""), neg = block(""), buf = block(""), vol = block(""), usb = block(usbReport.length() > 0 ? usbReport : "Not read yet. Tap \"Read DAC USB descriptors\" below."), ev = block("");
+        final TextView usbx = block("");
         final Runnable refresh = new Runnable() {
             @Override
             public void run() {
+                usbx.setText(UsbOut.status());
                 fill(pv, e);
                 status.setText(statusText(e));
                 cap.setText(capabilityText(e));
@@ -790,6 +887,27 @@ final class Dac {
         // controls (all real: they write the same settings the Output screen uses and re-open the stream)
         LinearLayout controls = Y.col();
         controls.setPadding(Y.dp(14.0f), Y.dp(6.0f), Y.dp(14.0f), Y.dp(8.0f));
+        controls.addView(Y.rowSwitch("Direct USB Exclusive", M.sp.getBoolean("usbx", false), new Y.BoolCb() {
+            @Override
+            public void on(boolean z) {
+                M.sp.edit().putBoolean("usbx", z).apply();
+                UsbOut.reason = "";
+                if (z) {
+                    askUsbThenRestart(M, e);
+                } else {
+                    UsbOut.releaseNow();
+                    if (e.cur() != null) {
+                        e.restart();
+                    }
+                }
+            }
+        }, "AMP.C drives the DAC itself. Other apps cannot use it meanwhile. Turn the level down before first use."));
+        controls.addView(Y.rowSlider("USB DAC level (-60 to 0 dB)", new String[]{"%", "0"}, 100, Math.round((UsbOut.volumeDb() + 60f) * 100f / 60f), new Y.IntCb() {
+            @Override
+            public void on(int i) {
+                UsbOut.setVolumeDb(i * 60f / 100f - 60f);
+            }
+        }));
         controls.addView(Y.rowSwitch("Bit-perfect output request", e.bp, new Y.BoolCb() {
             @Override
             public void on(boolean z) {
@@ -867,6 +985,12 @@ final class Dac {
                 readUsb(M, usb);
             }
         }), Y.lp(-1, -2, 6.0f));
+        btns.addView(Y.btn("Experimental: USB driver test tone", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                testTone(M, usb);
+            }
+        }), Y.lp(-1, -2, 6.0f));
         btns.addView(Y.btn("Copy DAC report", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -881,7 +1005,7 @@ final class Dac {
         controls.addView(btns);
         String limits = "What Android cannot do: change a DAC's digital filter, gain stage or clock. USB audio only exposes playback formats and (on some DACs) a volume that Android itself handles. "
             + "Aura therefore sends no commands to the DAC. DAC-specific settings (for example EPZ TP35 Pro filters) are changed with the maker's app. Everything above is read back from Android or the USB descriptors, nothing is simulated.";
-        View root = Scr.sub("DAC CONTROL CENTER", pv, titled("CONNECTION", status), titled("DAC CAPABILITIES", cap), titled("NEGOTIATION: REQUESTED vs ACTUAL", neg), titled("BUFFER, LATENCY, XRUNS", buf),
+        View root = Scr.sub("DAC CONTROL CENTER", pv, titled("CONNECTION", status), titled("USB EXCLUSIVE", usbx), titled("DAC CAPABILITIES", cap), titled("NEGOTIATION: REQUESTED vs ACTUAL", neg), titled("BUFFER, LATENCY, XRUNS", buf),
             titled("VOLUME", vol), titled("CONTROLS", controls), titled("USB DESCRIPTORS (HARDWARE)", usb), titled("AUDIO LAB (10.9)", labLinks(M)), titled("EVENTS", ev), Scr.note(limits));
         pv.setOnClickListener(new View.OnClickListener() {
             @Override

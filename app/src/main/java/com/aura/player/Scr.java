@@ -70,6 +70,10 @@ public class Scr {
         LinearLayout row = Y.row();
         row.setPadding(0, dp(8.0f), 0, 0);
         row.addView(Y.gbtn("Analyze playing track", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view) {
+            if (StreamPlayer.active()) {
+                Main.I.flash("Online songs can't be analysed");
+                return;
+            }
             Scr.analyzeTrack = null;
             Scr.startAnalysis();
         } }), new LinearLayout.LayoutParams(0, -2, 1.0f));
@@ -79,6 +83,9 @@ public class Scr {
         ((LinearLayout.LayoutParams) btn.getLayoutParams()).leftMargin = dp(6.0f);
         row.addView(btn);
         col2.addView(row);
+        col2.addView(Y.btn("STEM Lab - separate vocals, drums, bass", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view) {
+            Main.I.push(StemLab.screen());
+        } }), Y.lp(-1, -2, 6.0f));
         status = Y.t("", 12.0f, Y.LF, true);
         Y.lcd(status, 8.0f);
         status.setPadding(dp(10.0f), dp(8.0f), dp(10.0f), dp(8.0f));
@@ -173,10 +180,12 @@ public class Scr {
     }
 
     static void section(LinearLayout linearLayout, String str, View... viewArr) {
-        TextView t = Y.t(str, 12.0f, Y.LF, true);
-        Y.lcd(t, 6.0f);
-        t.setPadding(dp(10.0f), dp(5.0f), dp(10.0f), dp(5.0f));
-        linearLayout.addView(t, Y.lp(-1, -2, 10.0f));
+        if (str != null && str.length() > 0) {
+            TextView t = Y.t(str, 12.0f, Y.LF, true);
+            Y.lcd(t, 6.0f);
+            t.setPadding(dp(10.0f), dp(5.0f), dp(10.0f), dp(5.0f));
+            linearLayout.addView(t, Y.lp(-1, -2, 10.0f));
+        }
         Ui.Panel panel = Y.panel(1, false);
         LinearLayout col = Y.col();
         col.setPadding(0, dp(4.0f), 0, dp(4.0f));
@@ -199,6 +208,19 @@ public class Scr {
         if (res != null) {
             res.removeAllViews();
             M();
+            if (amode == 2) {   // OG67: Spectrum page has two tabs; 3D is live and needs no analysis
+                res.addView(Y.seg(new String[]{"Spectrum", "Spectrum 3D"}, Spec3D.active ? 1 : 0, new Y.IntCb() {
+                    @Override
+                    public void on(int i) {
+                        Spec3D.active = i == 1;
+                        Scr.render();
+                    }
+                }), Y.lp(-1, -2, 4.0f));
+                if (Spec3D.active) {
+                    Spec3D.render(res);
+                    return;
+                }
+            }
             if (last != null) {
                 Spec.Out out = last;
                 Dsp.Result result = out.r;
@@ -776,7 +798,7 @@ public class Scr {
         Ui.Panel panel = Y.panel(1, false);
         LinearLayout col3 = Y.col();
         // 10.2: Equalizer, Parametric EQ and DSP were removed from this list. The home-screen Equalizer is the only classic EQ; the Parametric EQ, the stereo DSP and the Graphic EQ live in the DSP Studio tab.
-        final String[][] strArr = {new String[]{"Audio output & USB DAC", "Bit-perfect, volume, device capabilities"}, new String[]{"Audio Lab", "Bit-perfect verification, signal path, clock drift, integrity, DSP recovery, DAC diagnostics"}, new String[]{"Playback", "Sleep timer, gapless, focus"}, new String[]{"Analysis & visualization", "FFT size, peak-hold, reference tolerance"}, new String[]{"Library", "Rescan, hidden tracks, history"}, new String[]{"Appearance & performance", "Theme, 3D effects, profiles, refresh rate, reduce motion"}, new String[]{"Diagnostics", "Live CPU, memory, underruns, DSP time"}, new String[]{"DXD & large WAV", "352.8 kHz – 1.536 MHz, RF64 / BW64 / Wave64, badge, rate cap"}, new String[]{"About", "Version and what is (not) included"}, new String[]{"DAC Control Center", "Live DAC status, requested vs actual output, real controls, USB descriptors"}};
+        final String[][] strArr = {new String[]{"Audio output & USB DAC", "Bit-perfect, volume, device capabilities"}, new String[]{"Audio Lab", "Bit-perfect verification, signal path, clock drift, integrity, DSP recovery, DAC diagnostics"}, new String[]{"Playback", "Sleep timer, gapless, focus"}, new String[]{"Analysis & visualization", "FFT size, peak-hold, reference tolerance"}, new String[]{"Library", "Rescan, hidden tracks, history"}, new String[]{"Appearance & performance", "Theme, 3D effects, profiles, refresh rate, reduce motion"}, new String[]{"Diagnostics", "Live CPU, memory, underruns, DSP time"}, new String[]{"DXD & large WAV", "352.8 kHz – 1.536 MHz, RF64 / BW64 / Wave64, badge, rate cap"}, new String[]{"TIDAL account", "Sign in with your own TIDAL account"}, new String[]{"About", "Version and what is (not) included"}, new String[]{"DAC Control Center", "Live DAC status, requested vs actual output, real controls, USB descriptors"}};
         for (int i_ = 0; i_ < strArr.length; i_++) {
             final int i = i_;
             if (i > 0) {
@@ -784,7 +806,7 @@ public class Scr {
             }
             col3.addView(Y.rowNav(strArr[i][0], strArr[i][1], new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view) {
                 String name = strArr[i][0];
-                M.push(name.equals("Audio output & USB DAC") ? Scr.outScreen() : name.equals("Audio Lab") ? Lab.hub() : name.equals("Playback") ? Scr.playbackScreen() : name.equals("Analysis & visualization") ? Scr.analysisScreen() : name.equals("Library") ? Scr.libScreen() : name.equals("Appearance & performance") ? Scr.perfScreen() : name.equals("Diagnostics") ? Scr.diagScreen() : name.equals("DXD & large WAV") ? Dxd.settings() : name.equals("DAC Control Center") ? Dac.screen() : Scr.aboutScreen());
+                M.push(name.equals("TIDAL account") ? Tidal.screen() : name.equals("Audio output & USB DAC") ? Scr.outScreen() : name.equals("Audio Lab") ? Lab.hub() : name.equals("Playback") ? Scr.playbackScreen() : name.equals("Analysis & visualization") ? Scr.analysisScreen() : name.equals("Library") ? Scr.libScreen() : name.equals("Appearance & performance") ? Scr.perfScreen() : name.equals("Diagnostics") ? Scr.diagScreen() : name.equals("DXD & large WAV") ? Dxd.settings() : name.equals("DAC Control Center") ? Dac.screen() : Scr.aboutScreen());
             } }));
         }
         panel.addView(col3);
@@ -1115,7 +1137,7 @@ public class Scr {
             }
         }), Y.lp(-1, -2, 8.0f));
         runnable.run();
-        return sub("APPEARANCE & PERFORMANCE", Th.picker(), Y.rowSwitch("3D glossy effects", !Th.flat, new Y.BoolCb() {
+        return sub("APPEARANCE & PERFORMANCE", Th.picker(), Y.rowSwitch(Th.pix() ? "3D pixel depth (off = flat 2D pixels)" : "3D glossy effects", !Th.flat, new Y.BoolCb() {
             @Override
             public void on(boolean z) {
                 if (Th.flat == (!z)) {

@@ -4,6 +4,9 @@
 #include "aura_dsp.h"
 #include "aura_fx.h"
 #include "aura_lab.h"
+#include "aura_stage.h"
+#include "aura_eight.h"
+#include "aura_reverb.h"
 #include <mutex>
 
 namespace aura {
@@ -46,8 +49,13 @@ public:
         dyn_.prepare(rate);
         // 9.5 blocks
         stereo_.prepare(rate);
+        stage_.prepare(rate);
+        eight_.prepare(rate);
+        reverb_.prepare(rate);
         tpl_.prepare(rate, std::min(ch, 2), -1.0, 120.0);
         tplWasOn_ = false;
+        safe_.prepare(rate, std::min(ch, 2), -0.3, 90.0);   // og63 automatic safety limiter (see postFloat)
+        safeOn_.store(false);
         nGain_ = 1.0f;
         preCap_ = (size_t)std::max(8192, rate / 2);
         pre_.assign(preCap_ * fb_, 0);
@@ -75,6 +83,9 @@ public:
     bool limiterOn() const { return tplOn_.load(); }
     float takeLimiterMinGain() { return tpl_.takeMinGain(); }
     StereoDsp& stereo() { return stereo_; }
+    StageDsp& stage() { return stage_; }
+    EightDsp& eight() { return eight_; }
+    ReverbDsp& reverb() { return reverb_; }
     Convolver& conv() { return conv_; }
     void setVizInt(bool on) { vizInt_.store(on); }
     // Parses a WAV impulse response and installs it (rebuilt automatically if the stream rate changes).
@@ -110,7 +121,7 @@ public:
     void resetStats() { ringMin_.store(UINT32_MAX); ringMax_.store(0); }
     int dspLatencyFrames() const {  // fixed delay added by the active native stages
         if (bitPerfect_.load()) return 0;
-        return (conv_.active() ? conv_.latency() : 0) + (tplOn_.load() ? tpl_.latency() : 0);
+        return (conv_.active() ? conv_.latency() : 0) + (tplOn_.load() ? tpl_.latency() : 0) + (safeOn_.load() && !tplOn_.load() ? safe_.latency() : 0);
     }
 
     // ---- producer side (decode thread) ----
@@ -206,6 +217,7 @@ public:
             peq_.resetState();
             geq_.resetState();
             comp_.reset();
+            safe_.reset();
             primed_ = false;
             curPrime_ = prime_;
             probeEpoch();
@@ -218,6 +230,9 @@ public:
         sat_.refresh();
         conv_.refresh();
         stereo_.refresh();
+        stage_.refresh();
+        eight_.refresh();
+        reverb_.refresh();
         if (!running_.load(std::memory_order_acquire)) {
             std::memset(o, 0, (size_t)frames * fb_);
             return 0;
@@ -262,6 +277,7 @@ public:
         if (fmt_ == F32 && got > 0) {
             postFloat((float*)o, (int)got);
             guardCheck((float*)o, (int)got, preKept, preMean);
+            safetyLimit((float*)o, (int)got);
         }
         else if (got > 0) {  // integer / raw streams are never modified; they only feed the analyser tap
             totBlocks_.fetch_add(1, std::memory_order_relaxed);
@@ -280,8 +296,8 @@ private:
     // 10.9 Audio Lab: bit-perfect probe + DSP guard (audio thread only; relaxed atomics, no allocation)
     // ---------------------------------------------------------------------------------------------
     void resetDspState() {
-        peq_.resetState(); geq_.resetState(); comp_.reset(); dyn_.resetState(); stereo_.resetState(); conv_.resetState();
-        tpl_.reset(); nGain_ = normTarget_.load(std::memory_order_relaxed);
+        peq_.resetState(); geq_.resetState(); comp_.reset(); dyn_.resetState(); stereo_.resetState(); stage_.resetState(); eight_.resetState(); reverb_.resetState(); conv_.resetState();
+        tpl_.reset(); safe_.reset(); nGain_ = normTarget_.load(std::memory_order_relaxed);
     }
     void probeEpoch() {
         int64_t ep = probe_.v[P_EPOCH].load(std::memory_order_relaxed);
@@ -428,11 +444,33 @@ private:
         vizWr_.store(w + (uint64_t)n, std::memory_order_release);
     }
 
+    /**
+     * og63 automatic safety limiter. Reverb, Stage, 8D and EQ boosts add level, and a float stream that goes over 1.0 is hard-clipped by the
+     * audio device (the harsh "jhir jhir" crackle on loud tracks). Once any DSP has altered the signal, a transparent look-ahead true-peak
+     * limiter (ceiling -0.3 dBFS, 1.5 ms) stays in the path for the rest of the stream. It is bit-exact while the signal is under the ceiling,
+     * skipped in bit-perfect mode, and replaced by the user's own limiter when that is on. It runs AFTER guardCheck so the guard still sees
+     * the raw chain output (a runaway filter must be detected and reset, not hidden by the limiter).
+     */
+    void safetyLimit(float* d, int n) {
+        if (bitPerfect_.load(std::memory_order_relaxed) || latched_ || ch_ > 2 || tplOn_.load(std::memory_order_relaxed)) {
+            safeOn_.store(false, std::memory_order_relaxed);
+            return;
+        }
+        bool bad = false;
+        for (int i = 0, cnt = n * ch_; i < cnt; i++) { if (!std::isfinite(d[i])) { bad = true; break; } }
+        if (bad) { safeOn_.store(false, std::memory_order_relaxed); return; }
+        if (lastAltered_ && !safeOn_.load(std::memory_order_relaxed)) { safe_.prime(d); safeOn_.store(true, std::memory_order_relaxed); }
+        if (safeOn_.load(std::memory_order_relaxed)) {
+            safe_.process(d, n);
+            if (safe_.takeMinGain() < 1.0f) lastBlockAltered_.store(true, std::memory_order_relaxed);
+        }
+    }
+
     void postFloat(float* d, int n) {
         const bool bp = bitPerfect_.load(std::memory_order_relaxed);
         bool altered = false;
         if (!bp && !latched_) {
-            // 10.0 documented order: Preamp / normalisation -> Graphic EQ -> Parametric EQ -> Convolution -> Crossfeed / stereo DSP
+            // 10.0 documented order: Preamp / normalisation -> Graphic EQ -> Parametric EQ -> Convolution -> Crossfeed / stereo DSP -> Stage (3D room) -> 8D -> Reverb
             //                        -> Saturation -> Dynamic EQ -> Compressor -> True-peak limiter -> Volume (below) -> Output
             const float nt = normTarget_.load(std::memory_order_relaxed);
             if (nt != 1.0f || nGain_ != 1.0f) {   // smoothed normalisation gain (ReplayGain / R128)
@@ -449,6 +487,9 @@ private:
             peq_.process(d, n, ch_);
             if (ch_ == 2 && conv_.active()) { conv_.process(d, n); altered = true; }
             if (ch_ == 2 && stereo_.active()) { stereo_.process(d, n); altered = true; }
+            if (ch_ == 2 && stage_.active()) { stage_.process(d, n); altered = true; }   // 15.4 Stage: 3D spatial room
+            if (ch_ == 2 && eight_.active()) { eight_.process(d, n); altered = true; }   // 15.6 8D audio: orbiting source
+            if (ch_ == 2 && reverb_.active()) { reverb_.process(d, n); altered = true; } // 15.6 Reverb (FDN)
             if (sat_.active()) { sat_.process(d, n * ch_); altered = true; }
             if (dyn_.active()) { dyn_.process(d, n, ch_); altered = true; }
             if (comp_.active()) { comp_.process(d, n, ch_); altered = true; }
@@ -466,6 +507,7 @@ private:
             viz_[(size_t)((w + (uint64_t)i) & (VIZ - 1))] = s / (float)ch_;
         }
         vizWr_.store(w + (uint64_t)n, std::memory_order_release);
+        lastAltered_ = altered;   // DSP stages only (a fade or a volume below 1 cannot push the signal over full scale)
         // fades (pause / resume) and smoothed volume
         if (fadeReq_.exchange(false)) { fadeMode_ = 3; fadeG_ = 0.0f; }
         bool pr = pauseReq_.load(std::memory_order_relaxed);
@@ -520,7 +562,12 @@ private:
     // 9.5 state
     Convolver conv_;
     StereoDsp stereo_;
-    TruePeakLimiter tpl_;
+    StageDsp stage_;
+    EightDsp eight_;
+    ReverbDsp reverb_;
+    TruePeakLimiter tpl_, safe_;
+    std::atomic<bool> safeOn_{false};
+    bool lastAltered_ = false;
     Spectrum spec_;
     std::vector<float> specBuf_;
     int specFft_ = 4096, specBands_ = 48, specRate_ = 0;

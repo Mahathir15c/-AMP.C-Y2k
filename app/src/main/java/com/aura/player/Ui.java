@@ -127,6 +127,28 @@ public class Ui {
             moveTo(z ? 1.0f : 0.0f, false);
         }
 
+        private final android.graphics.Path px = new android.graphics.Path();
+        private Pix trackOn, trackOff;
+        private Pix.Skin skinOf;
+
+        /** og64 Retro Pixel: square black slot, teal fill when on, amber square knob that steps to the other end. */
+        private void drawPixel(Canvas canvas) {
+            int u = Pix.u();
+            int w = getWidth(), h = getHeight();
+            int th = Math.min(h, 10 * u), top = (h - th) / 2;
+            Pix.Skin sk = Pix.sk();
+            if (trackOn == null || skinOf != sk) {
+                skinOf = sk;
+                trackOn = new Pix(sk.togOn, sk.togLine, false);
+                trackOff = new Pix(sk.togOff, sk.togLine, false);
+            }
+            float t = Math.max(0.0f, Math.min(1.0f, this.pos));
+            Pix.box(canvas, this.p, px, 0, top, w, top + th, t > 0.5f ? trackOn : trackOff, sk.togLine, false, Th.flat);
+            int kw = 8 * u, kh = Math.min(h, 14 * u), ky = (h - kh) / 2;
+            int kx = u + Math.round((w - kw - 2 * u) * t / u) * u;   // knob moves in whole pixels
+            Pix.box(canvas, this.p, px, kx, ky, kx + kw, ky + kh, Pix.amberKnob(0, 0), sk.knobLine, true, Th.flat);
+        }
+
         @Override
         protected void onDetachedFromWindow() {
             if (this.va != null) {
@@ -143,6 +165,10 @@ public class Ui {
 
         @Override
         protected void onDraw(Canvas canvas) {
+            if (Th.pix()) {
+                drawPixel(canvas);
+                return;
+            }
             float width = getWidth();
             float height = getHeight();
             float f = height / 2.0f;
@@ -205,8 +231,40 @@ public class Ui {
             return f2 + ((1.0f - ((f - this.min) / (this.max - this.min))) * (getHeight() - (2.0f * f2)));
         }
 
+        private final android.graphics.Path px = new android.graphics.Path();
+        private Pix slotPix, knobPix;
+        private Pix.Skin vSkin;
+
+        /** og64 Retro Pixel: black pixel slot, teal level bar, zero ticks and an amber square knob (like the reference equalizer). */
+        private void drawPixel(Canvas canvas) {
+            int u = Pix.u();
+            int w = getWidth(), cx = w / 2;
+            Pix.Skin sk = Pix.sk();
+            if (slotPix == null || vSkin != sk) {
+                vSkin = sk;
+                slotPix = new Pix(sk.slot, sk.slotLine, false);
+                knobPix = Pix.amberKnob(0, 0);
+            }
+            int top = 10 * u, bottom = getHeight() - 10 * u;
+            Pix.box(canvas, this.p, px, cx - 3 * u, top, cx + 3 * u, bottom, slotPix, sk.slotLine, false, Th.flat);
+            int y0 = Math.round(yOf(0.0f)), y1 = Math.round(yOf(this.val));
+            this.p.setStyle(Paint.Style.FILL);
+            this.p.setShader(null);
+            this.p.setColor(Th.flat ? sk.fill : sk.fillHi);
+            canvas.drawRect(cx - u, Math.min(y0, y1), cx + u, Math.max(y0, y1), this.p);
+            this.p.setColor(sk.tick);
+            canvas.drawRect(cx - 7 * u, y0, cx - 4 * u, y0 + u, this.p);
+            canvas.drawRect(cx + 4 * u, y0, cx + 7 * u, y0 + u, this.p);
+            int kh = 7 * u, kw = 11 * u, ky = Math.round(yOf(this.val)) - kh / 2;
+            Pix.box(canvas, this.p, px, cx - kw / 2, ky, cx + kw / 2 + (kw % 2), ky + kh, knobPix, sk.knobLine, true, Th.flat);
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
+            if (Th.pix()) {
+                drawPixel(canvas);
+                return;
+            }
             float width = getWidth();
             float f = Main.I.d;
             float f2 = width / 2.0f;

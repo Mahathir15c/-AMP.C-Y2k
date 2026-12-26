@@ -136,7 +136,7 @@ abstract class Sink {
 
     /** Oboe output with native ring buffer, parametric EQ and soft limiter. */
     static final class Oboe extends Sink {
-        static final int RING_MS = 200;
+        static final int RING_MS = 500;
 
         final Object lk = new Object();
         long h;
@@ -195,6 +195,28 @@ abstract class Sink {
             Nat.nBitPerfect(s.h, strict);  // 9.5: a strict (bit-perfect) stream disables every sample-altering stage in the native core
             Nat.nGuardConfig(s.h, Rec.auto());   // 10.9: automatic DSP recovery on / off
             return s;
+        }
+
+        /** OG70: the native DSP chain with no audio stream; the USB sink pulls processed floats from it. */
+        static Oboe processor(int rate, int ch) {
+            Oboe s = new Oboe(rate, ch, Nat.F32, false);
+            s.h = Nat.nCreate();
+            Nat.nConfigure(s.h, rate, ch);
+            s.syncPeq(true);
+            s.syncFx(true);
+            Nat.nBitPerfect(s.h, false);
+            Nat.nGuardConfig(s.h, Rec.auto());
+            return s;
+        }
+
+        void process(float[] a, int n) {
+            syncPeq(false);
+            syncFx(false);
+            synchronized (lk) {
+                if (h != 0) {
+                    Nat.nProcess(h, a, n);
+                }
+            }
         }
 
         @Override

@@ -82,6 +82,9 @@ public class Y {
         // Shared renderer for every theme. Keep the caller's active palette intact;
         // Gloss adds the glass, bevel and animated specular pass without hardcoding Aqua.
         Th.ma(iArr);
+        if (Th.pix()) {   // og64 Retro Pixel (og65: three pixel skins): hard-edged pixel surfaces (flat 2D or dimensional 3D)
+            return new Pix(iArr == null || iArr.length == 0 ? new int[]{0xFF157E73} : iArr.clone(), Th.ms(i), raised);
+        }
         int[] palette = (iArr == null || iArr.length == 0)
                 ? new int[]{0xFF4A91B8, 0xFF17618F, 0xFF0B426C}
                 : iArr.clone();
@@ -123,6 +126,9 @@ public class Y {
             textView.setLetterSpacing(0.04f);
         }
         Th.font(textView, z);
+        if (!z && !Th.flat && !Th.pix() && (i == INK || i == INK2)) {
+            textView.setTypeface(Typeface.create(textView.getTypeface(), 600, false));   // 11.6: semi-bold on glossy surfaces
+        }
         return textView;
     }
 
@@ -139,6 +145,11 @@ public class Y {
         t.setGravity(17);
         t.setPadding(dp(14.0f), dp(9.0f), dp(14.0f), dp(9.0f));
         t.setBackground(st(gd(new int[]{S1, S2, S3}, 8.0f, S4, true), gd(new int[]{S3, S2, S1}, 8.0f, S4, false)));
+        if (Th.pix()) {   // og64: buttons use the skin button colours (amber / silver / navy) with matching ink
+            t.setBackground(st(Pix.amber(false), Pix.amber(true)));
+            Th.font(t, true);
+            t.setTextColor(Pix.sk().btnInk);
+        }
         t.setOnClickListener(onClickListener);
         t.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
         return t;
@@ -147,6 +158,9 @@ public class Y {
     public static TextView gbtn(String str, View.OnClickListener onClickListener) {
         TextView btn = btn(str, onClickListener);
         btn.setBackground(st(gd(new int[]{G1, G2, G3}, 8.0f, GD, true), gd(new int[]{G3, G2, G1}, 8.0f, GD, false)));
+        if (Th.pix()) {
+            btn.setBackground(st(Pix.amber(false), Pix.amber(true)));
+        }
         return btn;
     }
 
@@ -157,6 +171,10 @@ public class Y {
         int dp = dp(i * 0.22f);
         imageView.setPadding(dp, dp, dp, dp);
         imageView.setBackground(st(gd(new int[]{S1, S2, S3}, 8.0f, S4, true), gd(new int[]{S3, S2, S1}, 8.0f, S4, false)));
+        if (Th.pix()) {   // og64: pixel buttons with skin-coloured icons (reference transport buttons)
+            imageView.setBackground(st(Pix.amber(false), Pix.amber(true)));
+            imageView.setColorFilter(Pix.sk().btnInk);
+        }
         imageView.setLayoutParams(new LinearLayout.LayoutParams(dp(i), dp(i)));
         imageView.setOnClickListener(onClickListener);
         return imageView;
@@ -236,7 +254,7 @@ public class Y {
         row.setGravity(16);
         dark(row, 10.0f);
         row.setPadding(dp(3.0f), dp(3.0f), dp(3.0f), dp(3.0f));
-        row.setPillDrawable(gd(new int[]{G1, G2, G3}, 8.0f, GD, true));
+        row.setPillDrawable(Th.pix() ? new Pix(Pix.sk().pill, Pix.sk().pillLine, true) : gd(new int[]{G1, G2, G3}, 8.0f, GD, true));
         final TextView[] textViewArr = new TextView[strArr.length];
         for (int i2 = 0; i2 < strArr.length; i2++) {
             final int k = i2;
@@ -283,6 +301,26 @@ public class Y {
     /** Settings row with a slider. */
     /** Themed seek bar look: visible track, light thumb (the old dark thumb / faint track vanished on dark themes). */
     public static void styleSeek(SeekBar seekBar) {
+        if (Th.pix()) {   // og64 Retro Pixel: square slot, skin fill, skin square knob
+            int u = Pix.u();
+            GradientDrawable slot = new GradientDrawable();
+            slot.setColor(Pix.sk().seekSlot);
+            slot.setStroke(u, Pix.sk().seekSlotLine);
+            slot.setSize(-1, 6 * u);
+            GradientDrawable fill = new GradientDrawable();
+            fill.setColor(Pix.sk().seekFill);
+            fill.setStroke(u, Pix.sk().btnLine);
+            fill.setSize(-1, 6 * u);
+            android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(new Drawable[]{slot, new android.graphics.drawable.ClipDrawable(fill, 3, 1)});
+            layers.setId(0, R.id.background);
+            layers.setId(1, R.id.progress);
+            seekBar.setProgressDrawable(layers);
+            seekBar.setThumb(Pix.amberKnob(7 * u, 11 * u));
+            seekBar.setThumbOffset(0);
+            seekBar.setSplitTrack(false);
+            seekBar.setPadding(dp(12.0f), 0, dp(12.0f), 0);
+            return;
+        }
         seekBar.setProgressTintList(Th.vo(GD));
         seekBar.setThumbTintList(Th.vo(S1));
         seekBar.setProgressBackgroundTintList(ColorStateList.valueOf((Th.ms(S4) & 16777215) | (-1728053248)));
@@ -355,6 +393,35 @@ public class Y {
         return row;
     }
 
+    /** og56: a navigation row for DARK (LCD) panels. rowNav uses dark ink, which is unreadable on the LCD surface. */
+    public static View rowNavLcd(String str, String str2, View.OnClickListener onClickListener) {
+        LinearLayout row = row();
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(str2 == null ? 52.0f : 62.0f));
+        row.setPadding(dp(16.0f), dp(12.0f), dp(14.0f), dp(12.0f));
+        row.setClipToPadding(false);
+        LinearLayout col = col();
+        col.addView(t(str, 16.0f, LF, false));
+        if (str2 != null) {
+            col.addView(t(str2, 12.0f, -6567078, false), lp(-1, -2, 2.0f));
+        }
+        row.addView(col, new LinearLayout.LayoutParams(0, -2, 1.0f));
+        row.addView(ic("ic_chev", 22, LF));
+        row.setOnClickListener(onClickListener);
+        return row;
+    }
+
+    /** og56: read-only row for DARK (LCD) panels. */
+    public static View rowInfoLcd(String str, String str2) {
+        LinearLayout row = row();
+        row.setPadding(dp(14.0f), dp(7.0f), dp(14.0f), dp(7.0f));
+        row.addView(t(str, 13.0f, -6567078, false), new LinearLayout.LayoutParams(0, -2, 1.0f));
+        TextView t = t(str2, 13.0f, LF, true);
+        t.setGravity(8388613);
+        row.addView(t, new LinearLayout.LayoutParams(0, -2, 1.4f));
+        return row;
+    }
+
     public static View divider() {
         View view = new View(cx());
         Th.bc(view, 856963596);
@@ -415,6 +482,9 @@ public class Y {
     }
 
     /** Dialog with a text input. */
+    /** Set right before input(): the next box hides what is typed (passwords and keys). */
+    static boolean maskNext;
+
     public static void input(String str, String str2, final StrCb strCb) {
         LinearLayout col = col();
         final Dialog[] dialogArr = new Dialog[1];
@@ -426,6 +496,10 @@ public class Y {
         lcd(editText, 8.0f);
         editText.setPadding(dp(12.0f), dp(10.0f), dp(12.0f), dp(10.0f));
         editText.setTypeface(Typeface.MONOSPACE);
+        if (maskNext) {
+            maskNext = false;
+            editText.setInputType(0x81);
+        }
         col.addView(editText);
         LinearLayout row = row();
         row.addView(btn("Cancel", new android.view.View.OnClickListener() { @Override public void onClick(android.view.View view) {
